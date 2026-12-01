@@ -77,6 +77,16 @@ Imports pre-existing knowledge from another file. Agent extracts items, classifi
 
 ---
 
+### User-level memory
+
+```
+update user-level memory: group code review findings by severity
+```
+
+Writes the rule straight to the active agent's global instruction file (`CLAUDE.md` or `AGENTS.md`), not to the learnings store. You asked for it, so there is no picker: the agent reports the file and the text it added. Preferences you mention in passing still go through passive capture.
+
+---
+
 ## Passive capture
 
 | Signal | What gets captured |

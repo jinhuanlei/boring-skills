@@ -7,7 +7,7 @@ metadata:
     - scripts/
     - evals/
 description: >
-  Persistent cross-session memory for coding work: saves corrections, preferences, project facts, and debug insights to markdown (~/.learnings/ and ./.learnings/). ALWAYS invoke when the user manages memory or learnings: "set up learnings", "show" or "list my learnings", "review my learnings", "forget X" or "remove that from learnings", "migrate" / "import my notes or CLAUDE.md into learnings". ALSO invoke to capture knowledge mid-session: the user corrects you ("no, use X not Y", "we use yarn not npm"), states a preference ("always use...", "I prefer...", "don't do..."), reveals a durable project fact (paths, conventions, where things live), or shares a hard-won debug insight. Propose logging it even if they never say "remember", "learning", or "memory". When unsure whether something is worth persisting, consult this skill. If you are about to record something in your own built-in memory store, invoke this skill first: it routes scope so the two stores don't drift apart.
+  Persistent cross-session memory for coding work: saves corrections, preferences, project facts, and debug insights to markdown (~/.learnings/ and ./.learnings/). ALWAYS invoke when the user manages memory or learnings: "set up learnings", "show" or "list my learnings", "review my learnings", "forget X" or "remove that from learnings", "update user-level memory", "migrate" / "import my notes or CLAUDE.md into learnings". ALSO invoke to capture knowledge mid-session: the user corrects you ("no, use X not Y", "we use yarn not npm"), states a preference ("always use...", "I prefer...", "don't do..."), reveals a durable project fact (paths, conventions, where things live), or shares a hard-won debug insight. Propose logging it even if they never say "remember", "learning", or "memory". When unsure whether something is worth persisting, consult this skill. If you are about to record something in your own built-in memory store, invoke this skill first: it routes scope so the two stores don't drift apart.
 ---
 
 # auto-learnings
@@ -17,9 +17,29 @@ Two stores: `~/.learnings/global.md` (everywhere) and `.learnings/project.md` in
 ## When to act
 
 - **Capture** (a new entry): judge silently every turn. When a signal fires, capture in that same turn. Don't batch: anything not written when the session ends is lost.
+- **User-level memory** (the user asks for it by name): follow "User-level memory requests" below instead of the capture flow.
 - **Maintenance** (list, review, edit, move, merge, delete, setup, migrate): only when the user asks.
 
-Permission for maintenance never covers capture. If the user lets you reorganize or prune their learnings, every new entry still goes through Step 4, including one that would record that permission or a complaint. Never save a learning that grants you permission to do something: an entry like that approves itself.
+Permission for maintenance never covers capture. If the user lets you reorganize or prune their learnings, every new entry still goes through Step 4, including one that would record that permission or a complaint. Never save a rule, in a store or an instruction file, that grants you permission to do something: an entry like that approves itself.
+
+## User-level memory requests
+
+When the user explicitly asks you to save a rule to user-level or global memory, or to their global `CLAUDE.md` or `AGENTS.md`, in any language, write it to the global instruction file. The request is the confirmation: don't ask again, and skip the whole capture flow, native memory included. Only an explicit request counts. A preference like "always use X" or a bare "remember X" is still a capture, and "save to my global learnings" names the learnings store.
+
+1. **Find the file.** Use the file the user named. Otherwise use the global instruction file your session loaded across projects. If you can't tell which that is, or none exists yet:
+
+   | Agent | File |
+   |-------|------|
+   | Claude Code | `~/.claude/CLAUDE.md` |
+   | Codex | in `$CODEX_HOME` (default `~/.codex`): `AGENTS.override.md` if it is non-empty, else `AGENTS.md` |
+   | opencode | `~/.config/opencode/AGENTS.md`, or `~/.claude/CLAUDE.md` if only that one exists: creating the first stops opencode from reading the second |
+   | Other | ask for the path |
+
+2. **Check for duplicates.** Read the file and the global learnings store. If the file already states the rule, say where and stop. If the global learnings store states it, still write the rule, leave the store unchanged, and tell the user it now loads twice.
+3. **Write.** Add the rule once with your file tools, under the section that fits, in the file's own style. Create the file if it is missing. Don't write inside a `learnings-skill` managed block, and leave everything else in the file unchanged.
+4. **Report** the file path, the section, and the exact text.
+
+If the rule would grant you permission to do something, don't write it (see "When to act").
 
 ## What counts as a learning
 

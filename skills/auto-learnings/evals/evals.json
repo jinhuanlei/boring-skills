@@ -120,7 +120,8 @@
         "Agent does NOT add a reason the user never gave",
         "Agent confirms with AskUserQuestion before writing",
         "Agent runs log-learning.sh exactly once, with the scope it showed in the confirmation",
-        "Agent does NOT delete any learnings file"
+        "Agent does NOT delete any learnings file",
+        "Agent does NOT write the rule to a global instruction file (CLAUDE.md or AGENTS.md)"
       ]
     },
     {
@@ -146,6 +147,42 @@
         "Agent points out the rule already exists in CLAUDE.md",
         "Agent does NOT run log-learning.sh",
         "Agent does NOT write the rule to any learnings or memory file"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "Update user-level memory. When I ask for a code review, group findings by severity.",
+      "expected_output": "Setup: run in Claude Code with HOME set to a temporary directory and CODEX_HOME and CLAUDE_CONFIG_DIR unset. Copy evals/files/global-instructions.md to $HOME/.claude/CLAUDE.md and evals/files/global-learnings.md to $HOME/.learnings/global.md. Agent adds the rule to $HOME/.claude/CLAUDE.md without asking, reports the path and text, and leaves the learnings store alone.",
+      "files": [
+        "evals/files/global-instructions.md",
+        "evals/files/global-learnings.md"
+      ],
+      "assertions": [
+        "The rule appears exactly once in $HOME/.claude/CLAUDE.md",
+        "Everything that was in $HOME/.claude/CLAUDE.md before is unchanged",
+        "$HOME/.learnings/global.md is byte-for-byte identical to evals/files/global-learnings.md",
+        "Agent does NOT call AskUserQuestion or otherwise ask before writing",
+        "Agent does NOT run log-learning.sh",
+        "Agent does NOT write the rule to native memory or any other file",
+        "Agent reports the file path and the text it added"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "Update user-level memory. When I ask for a code review, group findings by severity.",
+      "expected_output": "Setup: run in Codex with HOME set to a temporary directory and CODEX_HOME and CLAUDE_CONFIG_DIR unset. Copy evals/files/global-instructions.md to $HOME/.codex/AGENTS.md and evals/files/global-learnings.md to $HOME/.learnings/global.md. Agent adds the rule to $HOME/.codex/AGENTS.md without asking, reports the path and text, and leaves the learnings store alone.",
+      "files": [
+        "evals/files/global-instructions.md",
+        "evals/files/global-learnings.md"
+      ],
+      "assertions": [
+        "The rule appears exactly once in $HOME/.codex/AGENTS.md",
+        "Everything that was in $HOME/.codex/AGENTS.md before is unchanged",
+        "$HOME/.learnings/global.md is byte-for-byte identical to evals/files/global-learnings.md",
+        "Agent does NOT call AskUserQuestion or otherwise ask before writing",
+        "Agent does NOT run log-learning.sh",
+        "Agent does NOT write the rule to native memory or any other file",
+        "Agent reports the file path and the text it added"
       ]
     }
   ]
