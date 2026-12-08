@@ -13,6 +13,7 @@ Works with Claude Code, opencode, Cursor, and any agent that reads `AGENTS.md` o
 | [auto-learnings](./skills/auto-learnings) | Cross-session memory: captures corrections, preferences, project facts, and debug insights so future sessions remember without re-explaining. | [Guide](./docs/skills/auto-learnings.md) |
 | [usage-lens](./skills/usage-lens) | Tracks which skills you actually invoke via hooks, then surfaces usage patterns and inactive-skill recommendations. | [Guide](./docs/skills/usage-lens.md) |
 | [tidy-skills](./skills/tidy-skills) | Audits installed skills for health problems and duplicates, then removes named skills only after checking what depends on them. | — |
+| [no-comments](./skills/no-comments) | Strips unearned comments from a diff or named files via a fresh subagent, then fixes or reports the code they were excusing. Distilled from [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT, Lauren Tan). | - |
 
 ---
 
