@@ -1,5 +1,5 @@
 ---
-name: skill-healthcheck
+name: tidy-skills
 description: >
   Audit installed agent skills for health problems and duplicates, then safely remove
   named skills after checking what depends on them. Invoke when the user wants to clean

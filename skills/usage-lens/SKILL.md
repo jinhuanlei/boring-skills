@@ -15,7 +15,7 @@ description: >
 | `/usage-lens setup` | Adds the tracking hooks to `~/.claude/settings.json` and creates a default config. |
 | `/usage-lens cleanup` | Deletes old usage log records and old temp files. Does not remove or disable any skill. |
 
-If the user wants to uninstall unused skills, that is the `skill-healthcheck` skill, not
+If the user wants to uninstall unused skills, that is the `tidy-skills` skill, not
 `cleanup`.
 
 ### /usage-lens (default — show report)
