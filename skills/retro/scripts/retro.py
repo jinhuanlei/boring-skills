@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+"""Deterministic half of the retro skill: find and distill Claude Code sessions, and
+gate proposed memory edits on verified quotes. The model judges; this script counts.
+
+  retro.py prepare (--root PATH | --all-projects) [--since 30d] [--out DIR]
+  retro.py gate PROPOSALS.json [--min-sessions 2]
+  retro.py files --root PATH
+
+Stdlib only. Reads ~/.claude/projects (and $CLAUDE_CONFIG_DIR/projects); writes only
+under --out.
+"""
+import argparse, functools, glob, json, os, re, subprocess, sys, tempfile, time
+
+# Present in SKILL.md, so any session that loaded the skill is its own run: never analyzed.
+SENTINEL = "<!-- retro:self-session -->"
+MIN_USER_TURNS = 2
+MIN_QUOTE_CHARS = 12
+MESSAGE_CHARS = 4000
+TOOL_INPUT_CHARS = 160
+TOOL_OUTPUT_CHARS = 200
+TRACE_CHARS = 80000
+TMP_PREFIXES = ("/tmp/", "/private/tmp/", "/private/var/folders/", "/var/folders/",
+                os.path.expanduser("~/Library/Application Support/Claude/scratch-workspaces/"))
+REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+
+
+def project_dirs():
+    roots = {os.path.expanduser("~/.claude/projects")}
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        roots.add(os.path.join(os.path.expanduser(os.environ["CLAUDE_CONFIG_DIR"]), "projects"))
+    return [r for r in roots if os.path.isdir(r)]
+
+
+def session_files():
+    # Top level only: subagent transcripts live one level down and are not sessions.
+    for root in project_dirs():
+        yield from glob.glob(os.path.join(root, "*", "*.jsonl"))
+
+
+def parse_since(value):
+    m = re.fullmatch(r"(\d+)([dh])", value)
+    if not m:
+        raise SystemExit(f"--since must look like 30d or 12h, got {value!r}")
+    return int(m.group(1)) * (86400 if m.group(2) == "d" else 3600)
+
+
+def flat(text, limit):
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    return text if len(text) <= limit else text[:limit] + " ⟦retro: truncated⟧"
+
+
+def block_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(x.get("text", "") for x in content if isinstance(x, dict) and x.get("type") == "text")
+    return ""
+
+
+def read_session(path):
+    """Normalized events with FULL text, plus metadata. Never raises on a bad line."""
+    sid = os.path.splitext(os.path.basename(path))[0]
+    events = []
+    meta = {"cwd": None, "entrypoint": None, "self": False, "first": None, "last": None, "links": {sid}}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            kind = d.get("type")
+            # Fork, resume and compact copy history into a new file; these ids tie the copies together.
+            if d.get("sessionId"):
+                meta["links"].add(d["sessionId"])
+            if kind == "derived-from":
+                meta["links"].update(s.get("id") for s in d.get("sessions", []) if isinstance(s, dict) and s.get("id"))
+            if kind not in ("user", "assistant"):
+                continue
+            if kind == "user" and d.get("uuid") and not any(l.startswith("u:") for l in meta["links"]):
+                meta["links"].add("u:" + d["uuid"])
+            meta["cwd"] = meta["cwd"] or d.get("cwd")
+            meta["entrypoint"] = meta["entrypoint"] or d.get("entrypoint")
+            ts = d.get("timestamp")
+            if ts:
+                meta["first"] = meta["first"] or ts
+                meta["last"] = ts
+            content = (d.get("message") or {}).get("content")
+            if kind == "user":
+                if isinstance(content, list) and any(isinstance(x, dict) and x.get("type") == "tool_result" for x in content):
+                    for x in content:
+                        if isinstance(x, dict) and x.get("type") == "tool_result":
+                            out = x.get("content")
+                            events.append(("tool_result", block_text(out) if isinstance(out, list) else str(out or "")))
+                    continue
+                text = block_text(content)
+                if SENTINEL in text:
+                    # Everything after the skill loads is the retro itself, including the
+                    # quotes it writes out; verifying against it would be circular.
+                    meta["self"] = True
+                    break
+                if d.get("isMeta") or not text.strip():
+                    continue
+                text = REMINDER.sub("", text).strip()
+                if text and not text.startswith("<local-command-caveat>"):
+                    events.append(("user", text))
+            else:
+                for x in content if isinstance(content, list) else []:
+                    if not isinstance(x, dict):
+                        continue
+                    if x.get("type") == "text" and x.get("text", "").strip():
+                        events.append(("assistant", x["text"]))
+                    elif x.get("type") == "tool_use":
+                        events.append(("tool_use", f"{x.get('name')} {json.dumps(x.get('input'), ensure_ascii=False)}"))
+    return events, meta
+
+
+def full_text(events):
+    return " ".join(re.sub(r"\s+", " ", t) for _, t in events)
+
+
+def distill(events, sid, meta):
+    lines = [f"# session {sid}", f"cwd: {meta['cwd']}  span: {meta['first']} .. {meta['last']}", ""]
+    for role, text in events:
+        if role == "user":
+            lines.append(f"## USER\n{text[:MESSAGE_CHARS]}" + (" ⟦retro: truncated⟧" if len(text) > MESSAGE_CHARS else ""))
+        elif role == "assistant":
+            lines.append(f"## ASSISTANT\n{text[:MESSAGE_CHARS]}" + (" ⟦retro: truncated⟧" if len(text) > MESSAGE_CHARS else ""))
+        elif role == "tool_use":
+            lines.append(f"- tool: {flat(text, TOOL_INPUT_CHARS)}")
+        else:
+            lines.append(f"  -> {flat(text, TOOL_OUTPUT_CHARS)}")
+    trace = "\n".join(lines)
+    if len(trace) > TRACE_CHARS:
+        half = TRACE_CHARS // 2
+        trace = trace[:half] + f"\n\n⟦retro: middle elided, ~{len(trace) - TRACE_CHARS} chars⟧\n\n" + trace[-half:]
+    return trace
+
+
+def families(metas):
+    """Union-find over shared ids: every session file -> one family id. A family is one
+    observer, so a fork of a session can never corroborate the session it came from."""
+    parent = {}
+
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for links in metas.values():
+        links = sorted(links)
+        for other in links[1:]:
+            a, b = find(links[0]), find(other)
+            if a != b:
+                parent[max(a, b)] = min(a, b)
+    return {sid: find(sid) for sid in metas}
+
+
+@functools.lru_cache(maxsize=None)
+def git_root(path):
+    """The repository a directory belongs to. A deleted directory is asked about through its
+    nearest surviving ancestor, so a removed subfolder still maps to its repository. A
+    directory outside git is its own project, so it never merges into a parent's."""
+    probe = path
+    while probe and not os.path.isdir(probe) and os.path.dirname(probe) != probe:
+        probe = os.path.dirname(probe)
+    try:
+        out = subprocess.run(["git", "-C", probe, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=10)
+        if out.returncode == 0:
+            return os.path.realpath(out.stdout.strip())
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return os.path.realpath(path)
+
+
+def shown(path):
+    home = os.path.expanduser("~")
+    return path.replace(home, "~", 1) if path.startswith(home + os.sep) else path
+
+
+def inside(child, parent):
+    try:
+        child, parent = os.path.realpath(child), os.path.realpath(parent)
+        return os.path.commonpath([child, parent]) == parent
+    except ValueError:
+        return False
+
+
+def cmd_prepare(args):
+    cutoff = time.time() - parse_since(args.since)
+    if not args.all_projects and not args.root:
+        raise SystemExit("prepare: pass --root <repository root>, or --all-projects")
+    root = None if args.all_projects else git_root(args.root)
+    out = args.out or tempfile.mkdtemp(prefix="retro-")
+    os.makedirs(out, exist_ok=True)
+    sessions, skipped = [], {}
+
+    def skip(reason):
+        skipped[reason] = skipped.get(reason, 0) + 1
+
+    candidates = {}
+    for path in session_files():
+        if os.path.getmtime(path) < cutoff:
+            continue
+        events, meta = read_session(path)
+        cwd = meta["cwd"] or ""
+        if not cwd:
+            continue
+        if root and not inside(cwd, root):
+            continue
+        if not root and cwd.startswith(TMP_PREFIXES):
+            skip("temp-dir cwd")
+            continue
+        project = git_root(cwd)
+        if root and project != root:
+            skip("belongs to a nested project")
+            continue
+        user_turns = sum(1 for r, _ in events if r == "user")
+        if user_turns < MIN_USER_TURNS:
+            skip(f"fewer than {MIN_USER_TURNS} user turns")
+            continue
+        meta["project"] = project
+        candidates[os.path.splitext(os.path.basename(path))[0]] = (events, meta, user_turns)
+
+    # One trace per family: copies share their history, so analyzing each would bill and
+    # count the same turns twice. shortcut: keeps the copy with the most user turns, so turns
+    # unique to a shorter fork branch go unread; analyze every branch if forks diverge a lot.
+    fam = families({sid: c[1]["links"] for sid, c in candidates.items()})
+    keep = {}
+    for sid, (_, _, turns) in candidates.items():
+        best = keep.get(fam[sid])
+        if best is None or turns > candidates[best][2]:
+            keep[fam[sid]] = sid
+    if len(candidates) > len(keep):
+        skipped["fork/resume/compact copy"] = len(candidates) - len(keep)
+    user, projects = memory_files(None), {}
+    for family, sid in keep.items():
+        events, meta, user_turns = candidates[sid]
+        trace_path = os.path.join(out, f"{sid}.md")
+        with open(trace_path, "w", encoding="utf-8") as f:
+            f.write(distill(events, sid, meta))
+        projects.setdefault(meta["project"], memory_files(meta["project"], user=False))
+        sessions.append({
+            "session": sid, "family": family, "project": shown(meta["project"]), "cwd": meta["cwd"],
+            "last": meta["last"], "user_turns": user_turns,
+            "interactive": not str(meta["entrypoint"] or "").startswith("sdk"),
+            "trace": trace_path, "trace_chars": os.path.getsize(trace_path),
+            # Everything this session loaded: what {MEMORY_FILES} in the analysis prompt gets.
+            "memory_files": [*user["targets"], *user["context"],
+                             *projects[meta["project"]]["targets"], *projects[meta["project"]]["context"]],
+        })
+    sessions.sort(key=lambda s: s["last"] or "")
+    json.dump({"root": shown(root) if root else "all projects", "since": args.since, "out": out,
+               "user": user, "projects": {shown(k): v for k, v in projects.items()},
+               "sessions": sessions, "skipped": skipped}, sys.stdout, indent=2, ensure_ascii=False)
+    print()
+
+
+def memory_files(root, user=True):
+    """Memory files a session loads, as `targets` (writable) and `context` (read-only: the
+    retro must see it so it never proposes a rule the user already has). With a root, also
+    `write_to`: the one file project lessons go to, and whether writing it creates it."""
+    claude_dir = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
+    targets, context, out = [], [], {}
+    if user:
+        targets.append(os.path.join(claude_dir, "CLAUDE.md"))
+        context += sorted(glob.glob(os.path.join(claude_dir, "rules", "*.md")))
+    if root:
+        names = {n: os.path.join(root, n) for n in ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md")}
+        targets += list(names.values())
+        context += sorted(glob.glob(os.path.join(root, ".claude", "rules", "*.md")))
+        # Claude Code's per-project auto memory: its index loads into every session here.
+        context.append(os.path.join(claude_dir, "projects", re.sub(r"[^A-Za-z0-9]", "-", root), "memory", "MEMORY.md"))
+        agents, claude, local = names["AGENTS.md"], names["CLAUDE.md"], names["CLAUDE.local.md"]
+        pointer = os.path.isfile(claude) and re.fullmatch(r"(\s*(#.*|<!--.*?-->)?\n)*\s*@(\./)?AGENTS\.md\s*",
+                                                           open(claude, encoding="utf-8", errors="replace").read())
+        write_to = agents if os.path.isfile(agents) and (pointer or not os.path.isfile(claude)) else claude
+        # An existing local file is the user's own, uncommitted memory: personal lessons go there.
+        write_to = local if os.path.isfile(local) else write_to
+        out = {"write_to": shown(write_to), "creates": not os.path.isfile(write_to)}
+    return {"targets": [shown(p) for p in targets if os.path.isfile(p)],
+            "context": [shown(p) for p in context if os.path.isfile(p)], **out}
+
+
+def cmd_files(args):
+    json.dump(memory_files(git_root(args.root)), sys.stdout, indent=2)
+    print()
+
+
+def cmd_gate(args):
+    with open(args.proposals, encoding="utf-8") as f:
+        proposals = json.load(f).get("proposals", [])
+    loaded = {os.path.splitext(os.path.basename(p))[0]: read_session(p) for p in session_files()}
+    fam = families({sid: meta["links"] for sid, (_, meta) in loaded.items()})
+    # "current" is the session that loaded this skill most recently, not a cwd guess: the
+    # shell's cwd drifts, and another session may be running in the same directory.
+    running = [sid for sid, (_, meta) in loaded.items() if meta["self"]]
+    current = max(running, key=lambda sid: loaded[sid][1]["last"] or "") if running else None
+    if current is None and any(ev.get("session") == "current" for p in proposals for ev in p.get("evidence", [])):
+        raise SystemExit("gate: no session has loaded the retro skill, so 'current' cannot be resolved")
+    results = []
+    for p in proposals:
+        verified, rejected = set(), []
+        harmful = set()
+        # A project lesson must come from that project's own sessions.
+        project = p.get("project") and git_root(os.path.expanduser(p["project"]))
+        for ev in p.get("evidence", []):
+            sid, quote = ev.get("session", ""), re.sub(r"\s+", " ", ev.get("quote", "")).strip()
+            sid = current if sid == "current" else sid
+            text = full_text(loaded[sid][0]) if sid in loaded else None
+            if text is None:
+                rejected.append({"session": sid, "quote": quote, "why": "session not found"})
+            elif project and not (loaded[sid][1]["cwd"] and git_root(loaded[sid][1]["cwd"]) == project):
+                rejected.append({"session": sid, "quote": quote, "why": "session belongs to another project"})
+            elif len(quote) < MIN_QUOTE_CHARS:
+                rejected.append({"session": sid, "quote": quote, "why": f"quote under {MIN_QUOTE_CHARS} chars"})
+            elif "⟦retro:" in quote or quote not in text:
+                rejected.append({"session": sid, "quote": quote, "why": "quote not in session"})
+            else:
+                verified.add(fam[sid])
+                if ev.get("class") == "harmful":
+                    harmful.add(fam[sid])
+        need = args.min_sessions
+        if p.get("kind") == "remove":
+            ok, why = len(harmful) >= need, f"remove needs {need} session(s) with harmful evidence, has {len(harmful)}"
+        else:
+            ok, why = len(verified) >= need, f"needs {need} session(s) with verified quotes, has {len(verified)}"
+        results.append({"id": p.get("id"), "kind": p.get("kind"), "pass": ok,
+                        "verified_sessions": sorted(verified), "reason": None if ok else why, "rejected": rejected})
+    json.dump({"min_sessions": args.min_sessions, "results": results}, sys.stdout, indent=2, ensure_ascii=False)
+    print()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("prepare", help="find and distill sessions, print a JSON manifest")
+    p.add_argument("--since", default="30d")
+    p.add_argument("--all-projects", action="store_true")
+    p.add_argument("--root", help="repository root; required unless --all-projects")
+    p.add_argument("--out")
+    g = sub.add_parser("gate", help="verify quotes and count distinct sessions per proposal")
+    g.add_argument("proposals")
+    g.add_argument("--min-sessions", type=int, default=2)
+    m = sub.add_parser("files", help="list target and read-only context memory files")
+    m.add_argument("--root", required=True)
+    args = ap.parse_args()
+    {"prepare": cmd_prepare, "gate": cmd_gate, "files": cmd_files}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    main()
