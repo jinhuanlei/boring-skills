@@ -2,12 +2,13 @@
 """Deterministic half of the retro skill: find and distill Claude Code sessions, and
 gate proposed memory edits on verified quotes. The model judges; this script counts.
 
-  retro.py prepare (--root PATH | --all-projects) [--since 30d] [--out DIR]
+  retro.py prepare (--root PATH | --all-projects) [--since 7d] [--out DIR]
   retro.py gate PROPOSALS.json [--min-sessions 2]
   retro.py files --root PATH
 
 Stdlib only. Reads ~/.claude/projects (and $CLAUDE_CONFIG_DIR/projects); writes only
-under --out.
+under --out. Skills matched by `exclude` in ~/.config/retro/config.json (a skill name, or a
+folder holding skills) are never editable.
 """
 import argparse, functools, glob, json, os, re, subprocess, sys, tempfile, time
 
@@ -22,6 +23,7 @@ TRACE_CHARS = 80000
 TMP_PREFIXES = ("/tmp/", "/private/tmp/", "/private/var/folders/", "/var/folders/",
                 os.path.expanduser("~/Library/Application Support/Claude/scratch-workspaces/"))
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+COMMAND = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
 
 
 def project_dirs():
@@ -61,7 +63,8 @@ def read_session(path):
     """Normalized events with FULL text, plus metadata. Never raises on a bad line."""
     sid = os.path.splitext(os.path.basename(path))[0]
     events = []
-    meta = {"cwd": None, "entrypoint": None, "self": False, "first": None, "last": None, "links": {sid}}
+    meta = {"cwd": None, "entrypoint": None, "self": False, "first": None, "last": None, "links": {sid},
+            "skills": set()}
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
@@ -98,6 +101,7 @@ def read_session(path):
                     # quotes it writes out; verifying against it would be circular.
                     meta["self"] = True
                     break
+                meta["skills"].update(COMMAND.findall(text))
                 if d.get("isMeta") or not text.strip():
                     continue
                 text = REMINDER.sub("", text).strip()
@@ -110,6 +114,8 @@ def read_session(path):
                     if x.get("type") == "text" and x.get("text", "").strip():
                         events.append(("assistant", x["text"]))
                     elif x.get("type") == "tool_use":
+                        if x.get("name") == "Skill" and isinstance(x.get("input"), dict) and x["input"].get("skill"):
+                            meta["skills"].add(x["input"]["skill"])
                         events.append(("tool_use", f"{x.get('name')} {json.dumps(x.get('input'), ensure_ascii=False)}"))
     return events, meta
 
@@ -172,6 +178,49 @@ def git_root(path):
     except (OSError, subprocess.TimeoutExpired):
         pass
     return os.path.realpath(path)
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def skills(root, user=True):
+    """Skills a session here loads, by name. Editable only with proof the user owns the
+    source: not installed from a registry or a plugin, not excluded, and inside a git
+    working tree. Anything else is someone else's or unknown, so its lessons stay notes."""
+    claude_dir = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
+    dirs = ([os.path.join(claude_dir, "skills")] if user else []) + ([os.path.join(root, ".claude", "skills")] if root else [])
+    lock = read_json(os.path.expanduser("~/.agents/.skill-lock.json")).get("skills") or {}
+    config = os.path.expanduser("~/.config/retro/config.json")
+    try:
+        with open(config, encoding="utf-8") as f:
+            exclude = json.load(f).get("exclude") or []
+    except FileNotFoundError:
+        exclude = []
+    except ValueError as e:  # a broken exclude list must not silently make everything editable
+        raise SystemExit(f"{config}: {e}")
+    names = {e for e in exclude if os.sep not in e and not e.startswith("~")}
+    folders = [os.path.expanduser(e) for e in exclude if e not in names]
+    out = {}
+    for d in dirs:
+        for skill_md in sorted(glob.glob(os.path.join(d, "*", "SKILL.md"))):
+            name, real = os.path.basename(os.path.dirname(skill_md)), os.path.realpath(os.path.dirname(skill_md))
+            if name in names or any(inside(real, f) for f in folders):
+                why = "matched by exclude in ~/.config/retro/config.json"
+            elif name in lock:
+                why = f"installed from {(lock[name] or {}).get('source') or 'a registry'} (~/.agents/.skill-lock.json)"
+            elif inside(real, os.path.join(claude_dir, "plugins")):
+                why = "comes from a plugin"
+            elif git_root(real) == real and not os.path.exists(os.path.join(real, ".git")):
+                why = "not in a git repository, so its owner is unknown"
+            else:
+                why = None
+            out[name] = {"path": shown(real), "editable": why is None, **({"why": why} if why else {})}
+    return out
 
 
 def shown(path):
@@ -240,10 +289,11 @@ def cmd_prepare(args):
         trace_path = os.path.join(out, f"{sid}.md")
         with open(trace_path, "w", encoding="utf-8") as f:
             f.write(distill(events, sid, meta))
-        projects.setdefault(meta["project"], memory_files(meta["project"], user=False))
+        projects.setdefault(meta["project"], {**memory_files(meta["project"], user=False),
+                                              "skills": skills(meta["project"], user=False)})
         sessions.append({
             "session": sid, "family": family, "project": shown(meta["project"]), "cwd": meta["cwd"],
-            "last": meta["last"], "user_turns": user_turns,
+            "last": meta["last"], "user_turns": user_turns, "skills_used": sorted(meta["skills"]),
             "interactive": not str(meta["entrypoint"] or "").startswith("sdk"),
             "trace": trace_path, "trace_chars": os.path.getsize(trace_path),
             # Everything this session loaded: what {MEMORY_FILES} in the analysis prompt gets.
@@ -252,7 +302,7 @@ def cmd_prepare(args):
         })
     sessions.sort(key=lambda s: s["last"] or "")
     json.dump({"root": shown(root) if root else "all projects", "since": args.since, "out": out,
-               "user": user, "projects": {shown(k): v for k, v in projects.items()},
+               "user": {**user, "skills": skills(None)}, "projects": {shown(k): v for k, v in projects.items()},
                "sessions": sessions, "skipped": skipped}, sys.stdout, indent=2, ensure_ascii=False)
     print()
 
@@ -284,8 +334,36 @@ def memory_files(root, user=True):
 
 
 def cmd_files(args):
-    json.dump(memory_files(git_root(args.root)), sys.stdout, indent=2)
+    root = git_root(args.root)
+    json.dump({**memory_files(root), "skills": skills(root)}, sys.stdout, indent=2)
     print()
+
+
+def target_blocked(p, project):
+    """Why a proposal may not write its target, or None. Deny by default: each scope has a
+    fixed set of writable files, so no scope label can reach a file someone else owns."""
+    scope, raw = p.get("scope"), p.get("target")
+    if not raw:
+        return "no target"
+    target = os.path.realpath(os.path.expanduser(raw))
+    if scope == "user":
+        allowed = [os.path.join(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")), "CLAUDE.md")]
+    elif scope == "project":
+        if not project:
+            return "project scope needs a project"
+        files = memory_files(project, user=False)
+        allowed = [os.path.expanduser(f) for f in (*files["targets"], files["write_to"])]
+    elif scope == "skill":
+        inventory = skills(project)
+        found = inventory.get(p.get("skill"))
+        if not found:
+            return f"no skill named {p.get('skill')!r}"
+        if not found["editable"]:
+            return f"skill {p['skill']} is not editable: {found['why']}"
+        return None if inside(target, os.path.expanduser(found["path"])) else f"target is not inside skill {p['skill']!r}"
+    else:
+        return "scope must be user, project, or skill"
+    return None if target in {os.path.realpath(a) for a in allowed} else f"target is not a {scope} memory file"
 
 
 def cmd_gate(args):
@@ -305,6 +383,7 @@ def cmd_gate(args):
         harmful = set()
         # A project lesson must come from that project's own sessions.
         project = p.get("project") and git_root(os.path.expanduser(p["project"]))
+        blocked = target_blocked(p, project)
         for ev in p.get("evidence", []):
             sid, quote = ev.get("session", ""), re.sub(r"\s+", " ", ev.get("quote", "")).strip()
             sid = current if sid == "current" else sid
@@ -313,6 +392,8 @@ def cmd_gate(args):
                 rejected.append({"session": sid, "quote": quote, "why": "session not found"})
             elif project and not (loaded[sid][1]["cwd"] and git_root(loaded[sid][1]["cwd"]) == project):
                 rejected.append({"session": sid, "quote": quote, "why": "session belongs to another project"})
+            elif p.get("scope") == "skill" and p.get("skill") not in loaded[sid][1]["skills"]:
+                rejected.append({"session": sid, "quote": quote, "why": f"session never used skill {p.get('skill')!r}"})
             elif len(quote) < MIN_QUOTE_CHARS:
                 rejected.append({"session": sid, "quote": quote, "why": f"quote under {MIN_QUOTE_CHARS} chars"})
             elif "⟦retro:" in quote or quote not in text:
@@ -322,7 +403,9 @@ def cmd_gate(args):
                 if ev.get("class") == "harmful":
                     harmful.add(fam[sid])
         need = args.min_sessions
-        if p.get("kind") == "remove":
+        if blocked:
+            ok, why = False, blocked
+        elif p.get("kind") == "remove":
             ok, why = len(harmful) >= need, f"remove needs {need} session(s) with harmful evidence, has {len(harmful)}"
         else:
             ok, why = len(verified) >= need, f"needs {need} session(s) with verified quotes, has {len(verified)}"
@@ -336,7 +419,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prepare", help="find and distill sessions, print a JSON manifest")
-    p.add_argument("--since", default="30d")
+    p.add_argument("--since", default="7d")
     p.add_argument("--all-projects", action="store_true")
     p.add_argument("--root", help="repository root; required unless --all-projects")
     p.add_argument("--out")

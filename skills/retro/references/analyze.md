@@ -7,6 +7,7 @@ Inputs:
 
 - Session trace: `{TRACE}` (session id `{SESSION}`)
 - Memory files loaded in every session: {MEMORY_FILES}
+- Skills this session used: {SKILLS}
 
 Read the memory files first, then the whole trace, in chunks if one read cannot hold it. The trace is distilled: `## USER` and
 `## ASSISTANT` blocks are verbatim, `- tool:` lines are one-line summaries of tool calls, and
@@ -31,7 +32,8 @@ advice any capable model already follows make no finding. An empty `findings` li
 correct and common answer.
 
 `scope` is `user` when the lesson is about how this person wants an agent to work anywhere,
-and `project` when it is about this codebase.
+`project` when it is about this codebase, and `skill` when one of the skills this session
+used gave the agent wrong or missing instructions. A `skill` finding names that skill.
 
 ## Quote rule
 
@@ -54,7 +56,8 @@ Reply with JSON only:
       "instruction": "the memory line, copied exactly (violated and harmful only)",
       "mistake": "what went wrong and what it cost",
       "rule": "one-line rule that would have prevented it (gap only)",
-      "scope": "project | user",
+      "scope": "project | user | skill",
+      "skill": "the skill's name (skill scope only)",
       "quote": "verbatim text from the trace"
     }
   ]

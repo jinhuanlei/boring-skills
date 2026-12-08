@@ -1,6 +1,6 @@
 ---
 name: retro
-description: Retrospective over Claude Code sessions (this one, or a batch from the last N days) that proposes small, quote-backed edits to the project and user memory files. Type /retro or /retro batch.
+description: Retrospective over Claude Code sessions (this one, or a batch from the last N days) that proposes small, quote-backed edits to the project and user memory files and to skills the user owns. Type /retro or /retro batch.
 disable-model-invocation: true
 ---
 
@@ -20,8 +20,8 @@ wherever the script takes it.
 | Command | Sessions | Gate |
 |---|---|---|
 | `/retro` | this conversation, up to the moment the skill loaded | `--min-sessions 1` |
-| `/retro batch [30d]` | sessions whose own repository is the root; a nested repository's sessions belong to that repository | `--min-sessions 2` |
-| `/retro batch [30d] --all-projects` | every project's sessions, each tied to its own repository | `--min-sessions 2` |
+| `/retro batch [7d]` | sessions whose own repository is the root; a nested repository's sessions belong to that repository | `--min-sessions 2` |
+| `/retro batch [7d] --all-projects` | every project's sessions, each tied to its own repository | `--min-sessions 2` |
 
 ## Targets
 
@@ -34,41 +34,54 @@ Every lesson lands in exactly one file, picked by its `scope`:
   `@AGENTS.md` pointer, otherwise `CLAUDE.md`. When `creates` is true the file does not
   exist yet, and the proposal creates it. Write the file the user names when they name one.
 
+- **`skill` scope**: a file under the skill's `path`, from `skills` in the manifest (`user`
+  and each project), when the skill is `editable`. `path` is the real path, so the edit
+  lands in the skill's own repository. The script marks a skill editable only when it
+  finds proof the user owns it; for any other skill, report the lesson as a note naming
+  the skill and its `why`.
+
 Every other memory file is **context**: rules files, Claude Code's auto memory, and
-anything under `~/.agents/`, skills, or plugins. Read it so a lesson it already states is
-dropped, and leave it unchanged. When a lesson belongs in a skill, report it as a note
-naming the skill.
+anything under `~/.agents/` or plugins. Read it so a lesson it already states is dropped,
+and leave it unchanged.
 
 ## Batch steps
 
 1. **Prepare.** Run `retro.py prepare --root <root> --since <window>` (or
-   `--all-projects` in place of `--root`). It prints a manifest: the `user` memory files,
-   each project's memory files under `projects`, and one distilled trace per session
-   (fork, resume and compact copies collapse into one), plus counts of what it skipped.
-   Tell the user the session count per project and the skips. Zero sessions ends the
-   retro.
+   `--all-projects` in place of `--root`). The window is the user's, else `7d`. It prints
+   a manifest: the `user` memory files, each project's memory files under `projects`,
+   and one distilled trace per session (fork, resume and compact copies collapse into
+   one), plus counts of what it skipped. Tell the user the session count per project and
+   the skips. Zero sessions ends the retro.
 2. **Read memory.** Read every file in `user` and in each project's `targets` and
    `context`. Done when you can say which lines each one holds.
 3. **Analyze.** For each manifest session, dispatch one subagent with `model: "haiku"`,
    up to 8 per message, whose prompt is [`references/analyze.md`](references/analyze.md)
-   with `{TRACE}`, `{SESSION}`, and `{MEMORY_FILES}` (that session's `memory_files`)
-   filled in. Done when every session has returned JSON or is listed as failed.
+   with `{TRACE}`, `{SESSION}`, `{MEMORY_FILES}` (that session's `memory_files`), and
+   `{SKILLS}` (its `skills_used`) filled in. Done when every session has returned JSON or
+   is listed as failed.
 4. **Cluster.** Merge findings that describe the same mistake or the same memory line.
    `user` findings merge across all projects; `project` findings merge only within one
-   project. Drop any that a target or context file already states. Then draft at most 5
-   proposals:
+   project; `skill` findings merge per skill. Read the `SKILL.md` of every editable skill
+   a finding names. Drop any that a target or context file already states. Then draft at
+   most 5 proposals:
    - `kind`: `add` for a `gap`, `rewrite` for a `violated` line (sharper wording, same
      place), `remove` for a `harmful` line.
+   - `scope`: `user`, `project`, or `skill`.
    - `target`: the file from **Targets**.
-   - `project`: the project path, for `project` scope only.
+   - `project`: the project path, for `project` scope and for a skill under a project's
+     `.claude/skills`.
+   - `skill`: the skill name, for `skill` scope only.
    - `text`: the exact line or lines, one rule per line, written the way the target file
      already writes.
    - `evidence`: every supporting `{session, quote, class}` from the findings, unedited.
    Rank by how many sessions each cluster spans.
-5. **Gate.** Write `{"proposals": [{"id", "kind", "target", "project", "text", "evidence"}]}`
-   to `<manifest out>/proposals.json` and run `retro.py gate <that file> --min-sessions 2`.
-   The script rejects a quote it cannot find, and evidence for a `project` proposal from
-   another project's session. A proposal with `"pass": false` is held: list it with the
+5. **Gate.** Write `{"proposals": [{"id", "kind", "scope", "target", "project", "skill",
+   "text", "evidence"}]}` to `<manifest out>/proposals.json` and run
+   `retro.py gate <that file> --min-sessions 2`. The script rejects a quote it cannot find,
+   evidence for a `project` proposal from another project's session, evidence for a
+   `skill` proposal from a session that never used the skill, and any target outside its
+   scope's files: `~/.claude/CLAUDE.md`, the project's memory files, or an editable
+   skill's folder. A proposal with `"pass": false` is held: list it with the
    script's reason and leave it out of the review. Done when every proposal shown to the
    user has `"pass": true`.
 6. **Review.** For each passing proposal show its id, the target file (and "creates this
@@ -85,7 +98,8 @@ naming the skill.
 The batch steps with four changes:
 
 - **Prepare** becomes `retro.py files --root <root>`; its `write_to` is the project
-  target, and its `targets` and `context` are the memory files.
+  target, its `targets` and `context` are the memory files, and its `skills` are the
+  skills.
 - **Analyze**: grade this conversation yourself against
   [`references/analyze.md`](references/analyze.md), quoting only what was said before
   `/retro` was typed, with `current` as the session id.

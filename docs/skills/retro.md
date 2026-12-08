@@ -2,7 +2,7 @@
 
 A retrospective over your Claude Code sessions. It reads what actually happened (corrections you made, rules the agent ignored, mistakes no rule covers) and proposes a few small edits to your memory files. Every proposed edit carries verbatim quotes from real sessions, and a script checks those quotes against the raw transcripts before you see anything. Nothing is written until you accept it.
 
-Inspired by [backpass](https://github.com/kunchenguid/backpass), reduced to the core loop: Claude Code only, no API keys, no extra CLI, and skills are never edited.
+Inspired by [backpass](https://github.com/kunchenguid/backpass), reduced to the core loop: Claude Code only, no API keys, no extra CLI, and only skills you own are ever edited.
 
 ---
 
@@ -21,10 +21,10 @@ Requires Python 3 (stdlib only) and `git`. A new skill is picked up by the next 
 | Command | Reads | Writes (after you accept) |
 |---|---|---|
 | `/retro` | This conversation, up to where you typed `/retro` | The current project's memory file, `~/.claude/CLAUDE.md` |
-| `/retro batch [30d]` | Sessions of the current repository in the window | Same as above |
-| `/retro batch [30d] --all-projects` | Every project's sessions in the window | `~/.claude/CLAUDE.md`, and each project's own memory file |
+| `/retro batch [7d]` | Sessions of the current repository in the window | Same as above |
+| `/retro batch [7d] --all-projects` | Every project's sessions in the window | `~/.claude/CLAUDE.md`, and each project's own memory file |
 
-Use `/retro` at the end of a session that went badly. Use `/retro batch` every few weeks, once sessions have piled up: a batch only proposes lessons seen in at least two separate sessions, so it needs history to work with.
+Use `/retro` at the end of a session that went badly. Use `/retro batch` about once a week. The window defaults to the last 7 days; pass a longer one (`/retro batch 30d`, or hours like `12h`) when you use Claude Code less often. A batch only proposes lessons seen in at least two separate sessions, so the window needs enough history to work with.
 
 ### Which sessions count as "this project"
 
@@ -34,13 +34,60 @@ Running from a parent folder that holds many repositories (such as `~/code`)? Us
 
 ### Where each lesson is written
 
-Each finding is either about **you** (how you want any agent to work) or about **the project** (this codebase's conventions, commands, traps).
+Each finding is about **you** (how you want any agent to work), **the project** (this codebase's conventions, commands, traps), or **a skill** the session used (its instructions were wrong or missed a case).
 
 - **You** go to `~/.claude/CLAUDE.md`.
 - **Project** goes to the project's `CLAUDE.local.md` when it exists, since that is your own uncommitted file. Otherwise it goes to `CLAUDE.md`, or to `AGENTS.md` when `CLAUDE.md` is only an `@AGENTS.md` pointer. If the project has none of these, the proposal creates `CLAUDE.md` and says so. Name a different file during review to override.
 - A root that is not a git repository (such as a folder of repos) is its own project, but Claude Code also loads a parent folder's `CLAUDE.md` in every repo below it. Project lessons written there reach all nested repos, so treat that file as close to user scope.
+- **Skill** goes to that skill's own files, but only when the skill is yours (see below). The edit is made at the skill's real path, so a skill symlinked from your repo changes in that repo. For any other skill, the lesson is reported as a note naming the skill.
 
-Everything else that loads into a session is read as **context** and never edited: `~/.claude/rules/*.md`, the project's `.claude/rules/*.md`, Claude Code's auto memory (`MEMORY.md`), and all skills and plugins. A lesson already stated there is dropped. A lesson that belongs in a skill is reported as a note naming the skill.
+Everything else that loads into a session is read as **context** and never edited: `~/.claude/rules/*.md`, the project's `.claude/rules/*.md`, Claude Code's auto memory (`MEMORY.md`), and plugins. A lesson already stated there is dropped.
+
+### Which skills count as yours
+
+The script decides, from the skill's real path (after following symlinks). A skill in `~/.claude/skills` or the project's `.claude/skills` is editable only when none of these hold:
+
+1. It matches `exclude` in `~/.config/retro/config.json`: its name, or a folder its real path is inside.
+2. It was installed with `npx skills` (its name is in `~/.agents/.skill-lock.json`).
+3. Its real path is under `~/.claude/plugins/`.
+4. Its real path is not inside a git repository.
+
+So a skill symlinked from your own repo is editable, and a copied folder with no git history is not. The gate enforces this with an allowlist: a `user` proposal may only write `~/.claude/CLAUDE.md`, a `project` proposal only that project's memory files, and a `skill` proposal only files inside an editable skill. Anything else is held, including a skill that is not yours. A `skill` proposal also only counts sessions that actually used that skill (through the Skill tool or its slash command).
+
+### Excluding skills
+
+Most third-party skills are already caught by rules 2 to 4. Use the exclude list for the ones they miss, for example a third-party repo cloned straight into `~/.claude/skills` (it has its own git history, so rule 4 passes it), or every plain folder there when `~/.claude` itself is a git repo.
+
+1. Create `~/.config/retro/config.json`:
+
+   ```json
+   {"exclude": ["some-cloned-skill", "~/code/vendor-skills"]}
+   ```
+
+2. Fill `exclude` with any mix of:
+   - **A skill name**, such as `some-cloned-skill`: excludes the skill with that folder name.
+   - **A folder**, any entry with a `/` or a leading `~`: excludes every skill whose real path is inside it. Use this to exclude a whole collection at once.
+
+3. Check the result. Each skill is listed with `editable` and, when not editable, `why`:
+
+   ```sh
+   python3 ~/.claude/skills/retro/scripts/retro.py files --root .
+   ```
+
+A file that is not valid JSON stops the script with an error, so a typo never silently empties the list.
+
+#### Symlinks
+
+Both sides are compared by real path, after following symlinks. What that means in practice:
+
+| You write | What gets excluded |
+|---|---|
+| A symlink to one skill, such as `~/.claude/skills/check` | That skill. Same as writing its target, `~/.agents/skills/check` |
+| The target of one skill, such as `~/.agents/skills/check` | That skill |
+| A folder of symlinks, such as `~/.claude/skills` | Only the skill folders that physically live there. Symlinks inside it that point elsewhere are not excluded |
+| The folder the symlinks point to, such as `~/code/vendor-skills` | Every skill linked from it |
+
+So to exclude everything in `~/.claude/skills` except your own skills, write `~/.claude/skills` and keep your own skills symlinked in from your repo: their real path is in the repo, so they stay editable.
 
 ---
 
@@ -56,7 +103,8 @@ sessions on disk (~/.claude/projects/*.jsonl)
     ▼  main agent              merge findings across sessions, draft at most 5 edits
     │
     ▼  retro.py gate           find every quote in the raw session, count distinct sessions,
-    │                          reject evidence from another project
+    │                          reject evidence from another project and edits to skills you
+    │                          do not own
     ▼  you                     reply with the ids to accept
     │
     ▼  memory files edited

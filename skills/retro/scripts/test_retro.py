@@ -55,23 +55,24 @@ def test_gate_counts_only_verified_quotes(tmp, monkeypatch_dirs):
         line("user", "always pin the node version"),
         line("user", f"skill body {retro.SENTINEL}", isMeta=True),
         line("assistant", [{"type": "text", "text": "quoted after the retro started"}])])
+    claude_md = os.path.join(os.path.dirname(os.path.dirname(monkeypatch_dirs)), "CLAUDE.md")
     proposals = {"proposals": [
-        {"id": "p1", "kind": "add", "evidence": [
+        {"id": "p1", "kind": "add", "scope": "user", "target": claude_md, "evidence": [
             {"session": "aaa", "quote": "run the migration  before tests"},   # whitespace-folded match
             {"session": "bbb", "quote": "run the migration before tests"}]},
-        {"id": "p2", "kind": "add", "evidence": [
+        {"id": "p2", "kind": "add", "scope": "user", "target": claude_md, "evidence": [
             {"session": "aaa", "quote": "run the migration before tests"},
             {"session": "bbb", "quote": "a paraphrase that never happened"}]},
-        {"id": "p3", "kind": "remove", "evidence": [
+        {"id": "p3", "kind": "remove", "scope": "user", "target": claude_md, "evidence": [
             {"session": "aaa", "quote": "run the migration before tests", "class": "violated"},
             {"session": "bbb", "quote": "run the migration before tests", "class": "violated"}]},
-        {"id": "p4", "kind": "add", "evidence": [
+        {"id": "p4", "kind": "add", "scope": "user", "target": claude_md, "evidence": [
             {"session": "aaa", "quote": "⟦retro: truncated⟧"}, {"session": "bbb", "quote": "migration"}]},
-        {"id": "p6", "kind": "add", "evidence": [
+        {"id": "p6", "kind": "add", "scope": "user", "target": claude_md, "evidence": [
             {"session": "current", "quote": "always pin the node version"}]},
-        {"id": "p7", "kind": "add", "evidence": [
+        {"id": "p7", "kind": "add", "scope": "user", "target": claude_md, "evidence": [
             {"session": "current", "quote": "quoted after the retro started"}]},
-        {"id": "p5", "kind": "add", "evidence": [
+        {"id": "p5", "kind": "add", "scope": "user", "target": claude_md, "evidence": [
             {"session": "aaa", "quote": "run the migration before tests"},
             {"session": "ccc", "quote": "run the migration before tests"}]},
     ]}
@@ -128,11 +129,81 @@ def test_routes_sessions_by_their_own_repository(tmp):
 
     pfile = os.path.join(tmp, "routed.json")
     with open(pfile, "w") as f:
-        json.dump({"proposals": [{"id": "x", "kind": "add", "project": nested, "evidence": [
+        json.dump({"proposals": [{"id": "x", "kind": "add", "scope": "project", "project": nested,
+                                  "target": os.path.join(nested, "CLAUDE.local.md"), "evidence": [
             {"session": "api", "quote": "the api repo pins node twenty"},
             {"session": "top", "quote": "the parent repo needs make build first"}]}]}, f)
     r = run(["gate", pfile, "--min-sessions", "1"])["results"][0]
     assert r["pass"] and [x["why"] for x in r["rejected"]] == ["session belongs to another project"], r
+
+
+def test_edits_only_skills_the_user_owns(tmp):
+    cfg = os.path.join(tmp, "cfg3")
+    store, skill_dir = os.path.join(cfg, "projects", "-x"), os.path.join(cfg, "skills")
+    own, market = os.path.realpath(os.path.join(tmp, "own")), os.path.join(cfg, "plugins", "market")
+    for repo in (own, market):
+        subprocess.run(["git", "init", "-q", repo], check=True)
+    for d in (store, os.path.join(tmp, ".agents"), os.path.join(tmp, ".config", "retro")):
+        os.makedirs(d, exist_ok=True)
+
+    def skill(name, home, link=True):
+        os.makedirs(os.path.join(home, name))
+        open(os.path.join(home, name, "SKILL.md"), "w").write(f"# {name}\n")
+        if link:
+            os.makedirs(skill_dir, exist_ok=True)
+            os.symlink(os.path.join(home, name), os.path.join(skill_dir, name))
+    vendor = os.path.join(own, "vendor")
+    for name in ("mine", "locked", "excluded"):
+        skill(name, own)  # all in a git repo, so each denial below has one cause
+    skill("bundled", vendor)
+    skill("plug", market)
+    skill("plain", skill_dir, link=False)
+    json.dump({"skills": {"locked": {"source": "someone/skills"}}}, open(os.path.join(tmp, ".agents", ".skill-lock.json"), "w"))
+    json.dump({"exclude": ["excluded", vendor]}, open(os.path.join(tmp, ".config", "retro", "config.json"), "w"))
+    os.environ.update(HOME=tmp, CLAUDE_CONFIG_DIR=cfg)
+
+    inv = retro.skills(None)
+    assert {n for n, s in inv.items() if s["editable"]} == {"mine"}, inv
+    assert "someone/skills" in inv["locked"]["why"] and "plugin" in inv["plug"]["why"]
+    assert "exclude" in inv["excluded"]["why"] and "exclude" in inv["bundled"]["why"] and "git" in inv["plain"]["why"]
+    bad = os.path.join(tmp, ".config", "retro", "config.json")
+    good = open(bad).read()
+    open(bad, "w").write("{not json")
+    try:
+        retro.skills(None)
+        raise AssertionError("a broken exclude list must stop the script")
+    except SystemExit:
+        pass
+    open(bad, "w").write(good)
+
+    used = lambda sid, words, name: write_session(store, sid, [
+        line("user", words, cwd=tmp),
+        line("assistant", [{"type": "tool_use", "name": "Skill", "input": {"skill": name}}], cwd=tmp)])
+    used("u1", "the mine skill skipped the dry run", "mine")
+    used("u2", "the mine skill skipped the dry run again", "mine")
+    write_session(store, "u3", [line("user", "<command-name>/locked</command-name> the locked skill was wrong", cwd=tmp)])
+    write_session(store, "u4", [line("user", "the mine skill skipped the dry run too", cwd=tmp)])
+    ev = lambda *sids: [{"session": s, "quote": "skill skipped the dry run"} for s in sids]
+    pfile = os.path.join(tmp, "skills.json")
+    json.dump({"proposals": [
+        {"id": "ok", "kind": "add", "scope": "skill", "skill": "mine", "target": os.path.join(own, "mine", "SKILL.md"),
+         "evidence": ev("u1", "u2", "u4")},
+        {"id": "locked", "kind": "add", "scope": "skill", "skill": "locked", "target": os.path.join(own, "locked", "SKILL.md"),
+         "evidence": [{"session": "u3", "quote": "the locked skill was wrong"}]},
+        {"id": "sneak", "kind": "add", "scope": "user", "target": os.path.join(skill_dir, "plug", "SKILL.md"),
+         "evidence": ev("u1", "u2")},
+        {"id": "cache", "kind": "add", "scope": "user", "target": os.path.join(cfg, "plugins", "cache", "x", "SKILL.md"),
+         "evidence": ev("u1", "u2")},
+        {"id": "unscoped", "kind": "add", "target": os.path.join(own, "mine", "SKILL.md"), "evidence": ev("u1", "u2")},
+        {"id": "astray", "kind": "add", "scope": "skill", "skill": "mine", "target": os.path.join(cfg, "CLAUDE.md"),
+         "evidence": ev("u1", "u2")},
+    ]}, open(pfile, "w"))
+    res = {r["id"]: r for r in run(["gate", pfile, "--min-sessions", "2"])["results"]}
+    assert res["ok"]["pass"] and [x["why"] for x in res["ok"]["rejected"]] == ["session never used skill 'mine'"], res["ok"]
+    assert not res["locked"]["pass"] and "someone/skills" in res["locked"]["reason"]
+    for held in ("sneak", "cache", "unscoped"):  # no scope label reaches a file outside its own set
+        assert not res[held]["pass"] and res[held]["reason"], res[held]
+    assert not res["astray"]["pass"] and "not inside skill" in res["astray"]["reason"]
 
 
 if __name__ == "__main__":
@@ -144,4 +215,6 @@ if __name__ == "__main__":
         test_gate_counts_only_verified_quotes(tmp, sessions)
     with tempfile.TemporaryDirectory() as tmp:
         test_routes_sessions_by_their_own_repository(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_edits_only_skills_the_user_owns(tmp)
     print("ok")
