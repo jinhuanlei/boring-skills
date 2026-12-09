@@ -7,8 +7,8 @@ gate proposed memory edits on verified quotes. The model judges; this script cou
   retro.py files --root PATH
 
 Stdlib only. Reads ~/.claude/projects (and $CLAUDE_CONFIG_DIR/projects); writes only
-under --out. Skills matched by `exclude` in ~/.config/retro/config.json (a skill name, or a
-folder holding skills) are never editable.
+under --out. ~/.config/retro/config.json takes two lists of skill names or folders holding
+skills: `exclude` (never editable) and `include` (when set, only these can be editable).
 """
 import argparse, functools, glob, json, os, re, subprocess, sys, tempfile, time
 
@@ -188,38 +188,67 @@ def read_json(path):
         return {}
 
 
-def skills(root, user=True):
-    """Skills a session here loads, by name. Editable only with proof the user owns the
-    source: not installed from a registry or a plugin, not excluded, and inside a git
-    working tree. Anything else is someone else's or unknown, so its lessons stay notes."""
-    claude_dir = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
-    dirs = ([os.path.join(claude_dir, "skills")] if user else []) + ([os.path.join(root, ".claude", "skills")] if root else [])
-    lock = read_json(os.path.expanduser("~/.agents/.skill-lock.json")).get("skills") or {}
+def skill_filters():
+    """`exclude` and `include` from the config; a missing `include` is None. A file that
+    cannot be read as lists stops the script: guessing could make everything editable."""
     config = os.path.expanduser("~/.config/retro/config.json")
     try:
         with open(config, encoding="utf-8") as f:
-            exclude = json.load(f).get("exclude") or []
+            data = json.load(f)
     except FileNotFoundError:
-        exclude = []
-    except ValueError as e:  # a broken exclude list must not silently make everything editable
+        data = {}
+    except ValueError as e:
         raise SystemExit(f"{config}: {e}")
-    names = {e for e in exclude if os.sep not in e and not e.startswith("~")}
-    folders = [os.path.expanduser(e) for e in exclude if e not in names]
+    if not isinstance(data, dict):
+        raise SystemExit(f"{config}: must be a JSON object")
+    for key in ("exclude", "include"):
+        value = data.get(key)
+        # A bare string would be read letter by letter, and its "/" would match every skill.
+        if value is not None and not (isinstance(value, list) and all(isinstance(e, str) for e in value)):
+            raise SystemExit(f"{config}: {key} must be a list of strings")
+    return data.get("exclude") or [], data.get("include")
+
+
+def matches(entries, name, real):
+    """An entry is a skill name, or (with a `/` or a leading `~`) a folder holding skills."""
+    return any(inside(real, os.path.expanduser(e)) if os.sep in e or e.startswith("~") else e == name
+               for e in entries)
+
+
+def skills(root, user=True):
+    """Skills a session here loads, by name. Editable only with proof the user owns the
+    source: not installed from a registry or a plugin, not excluded, and matched by
+    `include` or, when that is not set, inside a git working tree. Anything else is
+    someone else's or unknown, so its lessons stay notes."""
+    claude_dir = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
+    dirs = ([os.path.join(claude_dir, "skills")] if user else []) + ([os.path.join(root, ".claude", "skills")] if root else [])
+    lock = read_json(os.path.expanduser("~/.agents/.skill-lock.json")).get("skills") or {}
+    exclude, include = skill_filters()
     out = {}
     for d in dirs:
         for skill_md in sorted(glob.glob(os.path.join(d, "*", "SKILL.md"))):
             name, real = os.path.basename(os.path.dirname(skill_md)), os.path.realpath(os.path.dirname(skill_md))
-            if name in names or any(inside(real, f) for f in folders):
+            in_git = git_root(real) != real or os.path.exists(os.path.join(real, ".git"))
+            if matches(exclude, name, real):
                 why = "matched by exclude in ~/.config/retro/config.json"
             elif name in lock:
                 why = f"installed from {(lock[name] or {}).get('source') or 'a registry'} (~/.agents/.skill-lock.json)"
             elif inside(real, os.path.join(claude_dir, "plugins")):
                 why = "comes from a plugin"
-            elif git_root(real) == real and not os.path.exists(os.path.join(real, ".git")):
+            elif include is not None and not matches(include, name, real):
+                why = "not matched by include in ~/.config/retro/config.json"
+            elif include is None and not in_git:
                 why = "not in a git repository, so its owner is unknown"
             else:
                 why = None
-            out[name] = {"path": shown(real), "editable": why is None, **({"why": why} if why else {})}
+            info = {"path": shown(real), "editable": why is None}
+            if why:
+                info["why"] = why
+            else:
+                info["rule"] = "git" if include is None else "include"
+                if not in_git:
+                    info["warning"] = "not in git: this edit cannot be undone with git"
+            out[name] = info
     return out
 
 

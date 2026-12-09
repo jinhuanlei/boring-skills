@@ -50,13 +50,26 @@ The script decides, from the skill's real path (after following symlinks). A ski
 1. It matches `exclude` in `~/.config/retro/config.json`: its name, or a folder its real path is inside.
 2. It was installed with `npx skills` (its name is in `~/.agents/.skill-lock.json`).
 3. Its real path is under `~/.claude/plugins/`.
-4. Its real path is not inside a git repository.
+4. `include` is set in the same file and does not match it.
+5. `include` is not set and its real path is not inside a git repository.
 
-So a skill symlinked from your own repo is editable, and a copied folder with no git history is not. The gate enforces this with an allowlist: a `user` proposal may only write `~/.claude/CLAUDE.md`, a `project` proposal only that project's memory files, and a `skill` proposal only files inside an editable skill. Anything else is held, including a skill that is not yours. A `skill` proposal also only counts sessions that actually used that skill (through the Skill tool or its slash command).
+So without `include`, a skill symlinked from your own repo is editable, and a copied folder with no git history is not. The gate enforces this with an allowlist: a `user` proposal may only write `~/.claude/CLAUDE.md`, a `project` proposal only that project's memory files, and a `skill` proposal only files inside an editable skill. Anything else is held, including a skill that is not yours. A `skill` proposal also only counts sessions that actually used that skill (through the Skill tool or its slash command).
+
+### Naming your skill folders
+
+Set `include` when git is the wrong test: your skills live in a plain folder, or third-party repos sit next to them.
+
+```json
+{"include": ["~/my-skills", "~/code/app/.claude/skills"]}
+```
+
+Entries work like `exclude` entries (below). Once `include` is set, only matching skills can be editable, so list every folder that holds your own skills. An empty list makes no skill editable. Rules 1 to 3 still win.
+
+An included skill that is not in git carries a `warning`, shown at review: that edit cannot be undone with git.
 
 ### Excluding skills
 
-Most third-party skills are already caught by rules 2 to 4. Use the exclude list for the ones they miss, for example a third-party repo cloned straight into `~/.claude/skills` (it has its own git history, so rule 4 passes it), or every plain folder there when `~/.claude` itself is a git repo.
+Most third-party skills are already caught by rules 2, 3 and 5. Use the exclude list for the ones they miss, for example a third-party repo cloned straight into `~/.claude/skills` (it has its own git history, so rule 5 passes it), or every plain folder there when `~/.claude` itself is a git repo.
 
 1. Create `~/.config/retro/config.json`:
 
@@ -68,17 +81,17 @@ Most third-party skills are already caught by rules 2 to 4. Use the exclude list
    - **A skill name**, such as `some-cloned-skill`: excludes the skill with that folder name.
    - **A folder**, any entry with a `/` or a leading `~`: excludes every skill whose real path is inside it. Use this to exclude a whole collection at once.
 
-3. Check the result. Each skill is listed with `editable` and, when not editable, `why`:
+3. Check the result. Each skill is listed with `editable`, plus `rule` (`include` or `git`) when editable and `why` when not:
 
    ```sh
    python3 ~/.claude/skills/retro/scripts/retro.py files --root .
    ```
 
-A file that is not valid JSON stops the script with an error, so a typo never silently empties the list.
+A file that is not valid JSON, or a list that is not a list of strings, stops the script with an error, so a typo never silently changes what is editable.
 
 #### Symlinks
 
-Both sides are compared by real path, after following symlinks. What that means in practice:
+Both sides are compared by real path, after following symlinks. `include` entries match the same way. What that means in practice for `exclude`:
 
 | You write | What gets excluded |
 |---|---|

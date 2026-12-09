@@ -36,7 +36,7 @@ Every lesson lands in exactly one file, picked by its `scope`:
 
 - **`skill` scope**: a file under the skill's `path`, from `skills` in the manifest (`user`
   and each project), when the skill is `editable`. `path` is the real path, so the edit
-  lands in the skill's own repository. The script marks a skill editable only when it
+  lands in the skill's own files. The script marks a skill editable only when it
   finds proof the user owns it; for any other skill, report the lesson as a note naming
   the skill and its `why`.
 
@@ -87,8 +87,8 @@ and leave it unchanged.
 6. **Review.** For each passing proposal show its id, the target file (and "creates this
    file" when `creates` is true), the diff, the count of `verified_sessions`, and one or
    two quotes with their session id and date. Show each target's size before and after
-   (`wc -c`). Ask the user to reply with the ids to accept; every id not named is
-   rejected.
+   (`wc -c`). When the proposal's skill has a `warning`, show it with that proposal. Ask
+   the user to reply with the ids to accept; every id not named is rejected.
 7. **Apply.** Edit the target files with the accepted proposals only. The proposal's
    `target` is the routing decision: write that file directly, with no other memory skill
    in between. Report what was written where and what was held.

@@ -168,13 +168,26 @@ def test_edits_only_skills_the_user_owns(tmp):
     assert "exclude" in inv["excluded"]["why"] and "exclude" in inv["bundled"]["why"] and "git" in inv["plain"]["why"]
     bad = os.path.join(tmp, ".config", "retro", "config.json")
     good = open(bad).read()
-    open(bad, "w").write("{not json")
-    try:
-        retro.skills(None)
-        raise AssertionError("a broken exclude list must stop the script")
-    except SystemExit:
-        pass
+    for broken in ("{not json", "[]", '{"include": "~/own"}', '{"exclude": [1]}'):
+        open(bad, "w").write(broken)
+        try:
+            retro.skills(None)
+            raise AssertionError(f"a broken config must stop the script: {broken}")
+        except SystemExit:
+            pass
+
+    # include replaces the git rule, by folder or name, and never beats the other denials.
+    json.dump({"include": [skill_dir, own, market, "locked"], "exclude": ["excluded"]}, open(bad, "w"))
+    inv = retro.skills(None)
+    assert {n for n, s in inv.items() if s["editable"]} == {"mine", "bundled", "plain"}, inv
+    assert inv["plain"]["rule"] == "include" and "undone" in inv["plain"]["warning"] and "warning" not in inv["mine"]
+    json.dump({"include": []}, open(bad, "w"))
+    assert not any(s["editable"] for s in retro.skills(None).values())
+    json.dump({"include": ["mine"]}, open(bad, "w"))
+    inv = retro.skills(None)
+    assert inv["mine"]["editable"] and "include" in inv["bundled"]["why"], inv
     open(bad, "w").write(good)
+    assert retro.skills(None)["mine"]["rule"] == "git"
 
     used = lambda sid, words, name: write_session(store, sid, [
         line("user", words, cwd=tmp),
