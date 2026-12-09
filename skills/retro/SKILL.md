@@ -55,10 +55,10 @@ and leave it unchanged.
 2. **Read memory.** Read every file in `user` and in each project's `targets` and
    `context`. Done when you can say which lines each one holds.
 3. **Analyze.** For each manifest session, dispatch one subagent with `model: "haiku"`,
-   up to 8 per message, whose prompt is [`references/analyze.md`](references/analyze.md)
-   with `{TRACE}`, `{SESSION}`, `{MEMORY_FILES}` (that session's `memory_files`), and
-   `{SKILLS}` (its `skills_used`) filled in. Done when every session has returned JSON or
-   is listed as failed.
+   whose prompt is [`references/analyze.md`](references/analyze.md) with `{TRACE}`,
+   `{SESSION}`, `{MEMORY_FILES}` (that session's `memory_files`), and `{SKILLS}` (its
+   `skills_used`) filled in. Start them in batches of at most 8 parallel subagents. Done
+   when every session has returned JSON or is listed as failed.
 4. **Cluster.** Merge findings that describe the same mistake or the same memory line.
    `user` findings merge across all projects; `project` findings merge only within one
    project; `skill` findings merge per skill. Read the `SKILL.md` of every editable skill
