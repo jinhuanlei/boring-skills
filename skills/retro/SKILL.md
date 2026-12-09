@@ -1,6 +1,6 @@
 ---
 name: retro
-description: Retrospective over Claude Code sessions (this one, or a batch from the last N days) that proposes small, quote-backed edits to the project and user memory files and to skills the user owns. Type /retro or /retro batch.
+description: Retrospective over Claude Code sessions (this one, or a batch from the last N days) that proposes small, quote-backed edits to the project and user memory files and to skills the user owns. A batch ends with a review of the auto-learnings entries. Type /retro or /retro batch.
 disable-model-invocation: true
 ---
 
@@ -43,6 +43,10 @@ Every lesson lands in exactly one file, picked by its `scope`:
 Every other memory file is **context**: rules files, Claude Code's auto memory, and
 anything under `~/.agents/` or plugins. Read it so a lesson it already states is dropped,
 and leave it unchanged.
+
+The auto-learnings stores (`~/.learnings/global.md`, `.learnings/project.md`) are context
+too: no proposal writes them, and only step 8 changes them. A finding about one of their
+entries is dropped; step 8 reviews the entries as they are.
 
 ## Batch steps
 
@@ -92,10 +96,16 @@ and leave it unchanged.
 7. **Apply.** Edit the target files with the accepted proposals only. The proposal's
    `target` is the routing decision: write that file directly, with no other memory skill
    in between. Report what was written where and what was held.
+8. **Review learnings.** Run this last, also when no proposal passed. Take every
+   `.learnings/` file in the manifest's `context` lists (`user` and each project), and
+   skip the step when none of them holds an entry. Invoke the `auto-learnings` skill with
+   `review my learnings` and run its review over those files, each project's from that
+   project's folder. The user approved these entries when they were saved, so they need no
+   session quotes and no gate. When the skill is not installed, name the files and stop.
 
 ## Current-session steps
 
-The batch steps with four changes:
+The batch steps with five changes:
 
 - **Prepare** becomes `retro.py files --root <root>`; its `write_to` is the project
   target, its `targets` and `context` are the memory files, and its `skills` are the
@@ -107,9 +117,11 @@ The batch steps with four changes:
   that loaded this skill.
 - **Review** marks every proposal "single session", since one session cannot show that a
   lesson recurs.
+- **Review learnings** is skipped: step 8 belongs to the batch.
 
 ## Limits
 
 - At most 5 proposals per run: a retro is a small step, and the next retro sees the result.
+  The learnings review is not counted.
 - When a target is over 20 KB, prefer `rewrite` and `remove` to `add`.
 - Rejections are not remembered: a rejected lesson may be proposed again by a later retro.

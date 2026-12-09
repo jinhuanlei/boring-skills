@@ -50,7 +50,7 @@ Prints both `~/.learnings/global.md` and `./.learnings/project.md`, organized by
 review my learnings
 ```
 
-Reports each store's size against the hook limit, fact-checks every entry that names a file, function, flag, or command (correct, stale detail, wrong, or unchecked, with evidence), finds duplicates (including rules already in `CLAUDE.md` or `AGENTS.md`), and suggests moves. Nothing changes without your confirmation. Review only edits existing entries; it never adds new ones.
+Reports each store's size against the hook limit, fact-checks every entry that names a file, function, flag, or command (correct, stale detail, wrong, or unchecked, with evidence), finds duplicates (including rules already in `CLAUDE.md` or `AGENTS.md`), and suggests moves, including promoting an entry into `CLAUDE.md` or `AGENTS.md`. You choose per numbered entry, and entries you do not name stay as they are. Review works on existing entries; it never creates new ones. A `/retro batch` ([retro](retro.md)) ends with this review.
 
 ---
 

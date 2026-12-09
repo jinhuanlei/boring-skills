@@ -345,12 +345,16 @@ def memory_files(root, user=True):
     if user:
         targets.append(os.path.join(claude_dir, "CLAUDE.md"))
         context += sorted(glob.glob(os.path.join(claude_dir, "rules", "*.md")))
+        context.append(os.path.expanduser("~/.learnings/global.md"))  # auto-learnings store
     if root:
         names = {n: os.path.join(root, n) for n in ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md")}
         targets += list(names.values())
         context += sorted(glob.glob(os.path.join(root, ".claude", "rules", "*.md")))
         # Claude Code's per-project auto memory: its index loads into every session here.
         context.append(os.path.join(claude_dir, "projects", re.sub(r"[^A-Za-z0-9]", "-", root), "memory", "MEMORY.md"))
+        # shortcut: only the root's auto-learnings store, so one in a subfolder is missed;
+        # port project_dir from auto-learnings/scripts/lib.sh if that comes up.
+        context.append(os.path.join(root, ".learnings", "project.md"))
         agents, claude, local = names["AGENTS.md"], names["CLAUDE.md"], names["CLAUDE.local.md"]
         pointer = os.path.isfile(claude) and re.fullmatch(r"(\s*(#.*|<!--.*?-->)?\n)*\s*@(\./)?AGENTS\.md\s*",
                                                            open(claude, encoding="utf-8", errors="replace").read())

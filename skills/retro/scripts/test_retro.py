@@ -114,6 +114,10 @@ def test_routes_sessions_by_their_own_repository(tmp):
     write_session(store, "note", talk(plain, "a plain folder inside the parent"))  # inside work's repo: work's
     os.environ.update(HOME=tmp, CLAUDE_CONFIG_DIR=os.path.dirname(os.path.dirname(store)))
     retro.TMP_PREFIXES = ()
+    learned = os.path.join(nested, ".learnings", "project.md")
+    for f in (os.path.join(tmp, ".learnings", "global.md"), learned):
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        open(f, "w").write("# Learnings\n")
 
     m = run(["prepare", "--root", parent, "--out", os.path.join(tmp, "o1")])
     assert sorted(s["session"] for s in m["sessions"]) == ["note", "top"], m["sessions"]
@@ -123,18 +127,23 @@ def test_routes_sessions_by_their_own_repository(tmp):
     by = {s["session"]: s for s in m["sessions"]}
     assert retro.git_root(os.path.expanduser(by["api"]["project"])) == nested
     assert retro.git_root(os.path.expanduser(by["top"]["project"])) == parent
+    stores = lambda sid: [f.split("/.learnings/")[1] for f in by[sid]["memory_files"] if "/.learnings/" in f]
+    assert stores("api") == ["global.md", "project.md"] and stores("top") == ["global.md"], by
+    assert not any(".learnings" in f for f in m["user"]["targets"] + m["projects"][by["api"]["project"]]["targets"])
     assert m["projects"][by["api"]["project"]]["write_to"].endswith("work/api/CLAUDE.md")
     open(os.path.join(nested, "CLAUDE.local.md"), "w").write("# mine\n")
     assert retro.memory_files(nested, user=False)["write_to"].endswith("work/api/CLAUDE.local.md")
 
     pfile = os.path.join(tmp, "routed.json")
+    x = {"id": "x", "kind": "add", "scope": "project", "project": nested,
+         "target": os.path.join(nested, "CLAUDE.local.md"), "evidence": [
+             {"session": "api", "quote": "the api repo pins node twenty"},
+             {"session": "top", "quote": "the parent repo needs make build first"}]}
     with open(pfile, "w") as f:
-        json.dump({"proposals": [{"id": "x", "kind": "add", "scope": "project", "project": nested,
-                                  "target": os.path.join(nested, "CLAUDE.local.md"), "evidence": [
-            {"session": "api", "quote": "the api repo pins node twenty"},
-            {"session": "top", "quote": "the parent repo needs make build first"}]}]}, f)
-    r = run(["gate", pfile, "--min-sessions", "1"])["results"][0]
+        json.dump({"proposals": [x, {**x, "id": "store", "target": learned}]}, f)
+    r, held = run(["gate", pfile, "--min-sessions", "1"])["results"]
     assert r["pass"] and [x["why"] for x in r["rejected"]] == ["session belongs to another project"], r
+    assert not held["pass"] and held["reason"] == "target is not a project memory file", held
 
 
 def test_edits_only_skills_the_user_owns(tmp):

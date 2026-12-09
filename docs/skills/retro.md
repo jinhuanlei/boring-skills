@@ -21,8 +21,8 @@ Requires Python 3 (stdlib only) and `git`. A new skill is picked up by the next 
 | Command | Reads | Writes (after you accept) |
 |---|---|---|
 | `/retro` | This conversation, up to where you typed `/retro` | The current project's memory file, `~/.claude/CLAUDE.md` |
-| `/retro batch [7d]` | Sessions of the current repository in the window | Same as above |
-| `/retro batch [7d] --all-projects` | Every project's sessions in the window | `~/.claude/CLAUDE.md`, and each project's own memory file |
+| `/retro batch [7d]` | Sessions of the current repository in the window | Same as above, then a [review of your learnings](#learnings-review) |
+| `/retro batch [7d] --all-projects` | Every project's sessions in the window | `~/.claude/CLAUDE.md`, and each project's own memory file, then the same review |
 
 Use `/retro` at the end of a session that went badly. Use `/retro batch` about once a week. The window defaults to the last 7 days; pass a longer one (`/retro batch 30d`, or hours like `12h`) when you use Claude Code less often. A batch only proposes lessons seen in at least two separate sessions, so the window needs enough history to work with.
 
@@ -41,7 +41,13 @@ Each finding is about **you** (how you want any agent to work), **the project** 
 - A root that is not a git repository (such as a folder of repos) is its own project, but Claude Code also loads a parent folder's `CLAUDE.md` in every repo below it. Project lessons written there reach all nested repos, so treat that file as close to user scope.
 - **Skill** goes to that skill's own files, but only when the skill is yours (see below). The edit is made at the skill's real path, so a skill symlinked from your repo changes in that repo. For any other skill, the lesson is reported as a note naming the skill.
 
-Everything else that loads into a session is read as **context** and never edited: `~/.claude/rules/*.md`, the project's `.claude/rules/*.md`, Claude Code's auto memory (`MEMORY.md`), and plugins. A lesson already stated there is dropped.
+Everything else that loads into a session is read as **context** and never edited by a proposal: `~/.claude/rules/*.md`, the project's `.claude/rules/*.md`, Claude Code's auto memory (`MEMORY.md`), plugins, and the [auto-learnings](auto-learnings.md) stores (`~/.learnings/global.md` and `.learnings/project.md`). A lesson already stated there is dropped.
+
+### Learnings review
+
+A batch ends by listing every entry in your learnings stores, if you use auto-learnings. You choose per entry: keep, rewrite, move between global and project, promote to `CLAUDE.md` or `AGENTS.md`, move to an on-demand file, or delete. Entries you do not name stay as they are. You approved these entries when they were saved, so they need no session quotes. An entry that looks out of date is marked with the reason.
+
+With `--all-projects`, only projects with sessions in the window are reviewed. Only the store at a repository's root is read; one in a subfolder is missed.
 
 ### Which skills count as yours
 
@@ -121,6 +127,8 @@ sessions on disk (~/.claude/projects/*.jsonl)
     ▼  you                     reply with the ids to accept
     │
     ▼  memory files edited
+    │
+    ▼  learnings review        batch only: you decide what happens to each saved entry
 ```
 
 The model judges; the script counts. The gate refuses an edit when:
