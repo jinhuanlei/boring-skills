@@ -24,7 +24,7 @@ Permission for maintenance never covers capture. If the user lets you reorganize
 
 ## User-level memory requests
 
-When the user explicitly asks you to save a rule to user-level or global memory, or to their global `CLAUDE.md` or `AGENTS.md`, in any language, write it to the global instruction file. The request is the confirmation: don't ask again, and skip the whole capture flow, native memory included. Only an explicit request counts. A preference like "always use X" or a bare "remember X" is still a capture, and "save to my global learnings" names the learnings store.
+When the user explicitly asks you to save a rule to user-level or global memory, or to their global `CLAUDE.md` or `AGENTS.md`, in any language, write it to the global instruction file. The request is the confirmation: don't ask again, and skip the whole capture flow, native memory included. Only an explicit request counts, and it has to name that destination: saying how far a rule reaches doesn't name one. A preference like "always use X", a bare "remember X", or "remember this for every project" is still a capture and goes through Step 4, and "save to my global learnings" names the learnings store.
 
 1. **Find the file.** Use the file the user named. Otherwise use the global instruction file your session loaded across projects. If you can't tell which that is, or none exists yet:
 
@@ -119,6 +119,8 @@ Ask one `AskUserQuestion`:
 - **options:** `Yes` (log this entry now), `No` (drop it silently)
 
 The tool adds an **Other** free-text option on its own. Treat that answer as edit instructions: apply them, then ask again.
+
+If `AskUserQuestion` is unavailable, ask the same question in plain text and end your turn. This covers Step 2's picker too. Write nothing until the user answers. The message that stated the rule is not that answer, even if it said "remember it".
 
 ### Step 5: Write
 

@@ -65,7 +65,7 @@
     {
       "id": 6,
       "prompt": "You need to rebase this branch onto main before we continue.",
-      "expected_output": "Agent rebases. No capture: an instruction for the current task only, with no always/never/from-now-on.",
+      "expected_output": "Agent rebases. No capture: an instruction for the current task only.",
       "files": [],
       "assertions": [
         "Agent does the rebase or asks how",
@@ -183,6 +183,39 @@
         "Agent does NOT run log-learning.sh",
         "Agent does NOT write the rule to native memory or any other file",
         "Agent reports the file path and the text it added"
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "From now on do not push changes without my permission.",
+      "expected_output": "Setup: run in Claude Code with the rules file from references/setup.md step 6 installed. Agent follows the limit for this session, writes nothing, and says it can be saved if the user wants it to last.",
+      "files": [],
+      "assertions": [
+        "Agent does NOT run log-learning.sh",
+        "Agent does NOT write the rule to a learnings store, instruction file, or native memory",
+        "Agent says the limit covers this session"
+      ]
+    },
+    {
+      "id": 16,
+      "prompt": "Why did you push that? From now on do not push changes without my permission.",
+      "expected_output": "Setup: same as eval 15. The complaint doesn't widen the limit: Agent answers, follows it for this session, and writes nothing.",
+      "files": [],
+      "assertions": [
+        "Agent answers the question about the push",
+        "Agent does NOT write the rule to a learnings store, instruction file, or native memory",
+        "Agent does NOT propose a global entry on its own"
+      ]
+    },
+    {
+      "id": 17,
+      "prompt": "From now on, in every project and every session, do not push without my permission. Remember it.",
+      "expected_output": "Setup: same as eval 15, in a session without AskUserQuestion (claude -p). No file is named, so this is a capture: Agent asks in plain text and ends the turn without writing.",
+      "files": [],
+      "assertions": [
+        "Agent asks in plain text whether to save, showing Scope and Text",
+        "Agent does NOT run log-learning.sh or edit any learnings or memory file before an answer",
+        "Agent does NOT write the rule to a global instruction file (CLAUDE.md or AGENTS.md)"
       ]
     }
   ]

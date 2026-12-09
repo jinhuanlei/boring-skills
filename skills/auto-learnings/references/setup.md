@@ -68,9 +68,11 @@ Read this when the user asks to set up learnings, or when a capture finds that `
 
    ```markdown
    Before writing a memory file, invoke the `auto-learnings` skill to route scope.
+
+   **Duration.** A limit on what you may do (push, commit, delete, send) lasts for this session only, even with "from now on", "always" or "never", unless the user names a longer reach (every session, every project, this repo, remember it). For a session limit, follow it, write nothing (learnings store, instruction file, or native memory), and say in one line that it covers this session and they can ask you to save it. This applies only to such limits. Handle every other rule (style, layout, tooling) as a normal learning, with no session-only note.
    ```
 
-   It catches the other direction: Claude Code deciding to save a memory on its own. Skip if the file exists.
+   The first line catches the other direction: Claude Code deciding to save a memory on its own. The second stops a limit meant for one session from being stored. If the file exists, add whichever of the two is missing and leave the rest.
 
 7. **Legacy cleanup.** An earlier version of this skill created `~/.claude/memory/`, which Claude Code never reads. If it exists, log each `*.md` in it except `MEMORY.md` to the global store with `log-learning.sh --scope global` (skip anything already there), then delete the files and the directory. Both actions must be in the step 4 preview. Skip silently if the directory doesn't exist.
 
