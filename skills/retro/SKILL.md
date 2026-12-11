@@ -33,12 +33,20 @@ A lesson's `scope` picks where it lands:
   installed agent (Claude Code's `CLAUDE.md`, Codex's `AGENTS.md`). An `add` goes into each
   one that does not already say it; a `rewrite` or `remove` changes each one that holds the
   line. Set `target` to one of them.
-- **`project` scope**: the `write_to` file of the session's own project, from `projects` in
-  the `prepare` manifest (or `retro.py files --root <root>`): its `CLAUDE.local.md`, the
-  user's own uncommitted file. When `creates` is true the file does not exist yet, and the
-  proposal creates it. `CLAUDE.md` and `AGENTS.md` are shared, so they are only read: a
-  `violated` line there becomes an `add` of sharper wording to `write_to`, and a `harmful`
-  one is reported as a note. Write the file the user names when they name one.
+- **`project` scope**: every file in the `write_to` list of the session's own project, from
+  `projects` in the `prepare` manifest (or `retro.py files --root <root>`). `add`,
+  `rewrite` and `remove` apply across them as for `user` scope, and a missing file is
+  created. Write the file the user names when they name one. `local_mode` says which files
+  these are, set by `localMode` in `~/.config/retro/config.json`:
+  - true (default): each installed agent's own uncommitted file (`CLAUDE.local.md`, and
+    `AGENTS.local.md` for Codex). `CLAUDE.md` and `AGENTS.md` are shared, so they are only
+    read: a `violated` line there becomes an `add` of sharper wording to `write_to`, and a
+    `harmful` one is reported as a note.
+  - false: the project's shared `CLAUDE.md` and `AGENTS.md`, which get committed.
+- Codex loads `AGENTS.local.md` only when told to. When a proposal writes one and the Codex
+  file in `user_write_to` does not mention `AGENTS.local.md`, add this line to that file,
+  shown in review with the proposal: `If the repository root has AGENTS.local.md, read it
+  before working.`
 
 - **`skill` scope**: a file under the skill's `path`, from `skills` in the manifest (`user`
   and each project), when the skill is `editable`. `path` is the real path, so the edit
@@ -63,7 +71,7 @@ entries is dropped; step 8 reviews the entries as they are.
    one), plus counts of what it skipped. Tell the user the session count per project and
    the skips. Zero sessions ends the retro.
 2. **Read memory.** Read every file in `user` (`user_write_to` included) and in each
-   project's `targets` and `context`. Done when you can say which lines each one holds.
+   project's `targets`, `context` and `write_to`. Done when you can say which lines each one holds.
 3. **Analyze.** For each manifest session, dispatch one subagent with `model: "haiku"`,
    whose prompt is [`references/analyze.md`](references/analyze.md) with `{TRACE}`,
    `{SESSION}`, `{MEMORY_FILES}` (that session's `memory_files`), and `{SKILLS}` (its
@@ -72,8 +80,8 @@ entries is dropped; step 8 reviews the entries as they are.
 4. **Cluster.** Merge findings that describe the same mistake or the same memory line.
    `user` findings merge across all projects; `project` findings merge only within one
    project; `skill` findings merge per skill. Read the `SKILL.md` of every editable skill
-   a finding names. Drop any that a target or context file already states; keep a `user`
-   one while a `user_write_to` file still lacks it. Then draft at
+   a finding names. Drop any that a target or context file already states; keep a `user` or
+   `project` one while a file it would be written to still lacks it. Then draft at
    most 5 proposals:
    - `kind`: `add` for a `gap`, `rewrite` for a `violated` line (sharper wording, same
      place), `remove` for a `harmful` line.
@@ -91,20 +99,21 @@ entries is dropped; step 8 reviews the entries as they are.
    `retro.py gate <that file> --min-sessions 2`. The script rejects a quote it cannot find,
    evidence for a `project` proposal from another project's session, evidence for a
    `skill` proposal from a session that never used the skill, and any target outside its
-   scope's files: the `user_write_to` files, the project's `write_to`, or an editable
+   scope's files: the `user_write_to` files, the project's `write_to` files, or an editable
    skill's folder. A proposal with `"pass": false` is held: list it with the
    script's reason and leave it out of the review. Done when every proposal shown to the
    user has `"pass": true`.
 6. **Review.** For each passing proposal show its id, every file it will change (and
-   "creates this file" for one that does not exist yet, "not git-ignored" for a project
-   whose `ignored` is false), the diff, the count of
+   "creates this file" for one that does not exist yet, "not git-ignored" for one in the
+   project's `not_ignored`, "shared with the repository" for a project file when
+   `local_mode` is false), the diff, the count of
    `verified_sessions`, and one or
    two quotes with their session id and date. Show each target's size before and after
    (`wc -c`). When the proposal's skill has a `warning`, show it with that proposal. Ask
    the user to reply with the ids to accept; every id not named is rejected.
 7. **Apply.** Edit the files shown in review with the accepted proposals only. They are
-   the routing decision: write them directly, with no other memory skill in between. In a
-   project whose `ignored` is false, first add `CLAUDE.local.md` to the file that
+   the routing decision: write them directly, with no other memory skill in between. Before
+   writing a file in a project's `not_ignored`, add its name to the file that
    `git rev-parse --git-path info/exclude` names there; `.gitignore` is committed, so leave
    it. Report what was written where and what was held.
 8. **Review learnings.** Run this last, also when no proposal passed. Take every
@@ -112,7 +121,7 @@ entries is dropped; step 8 reviews the entries as they are.
    skip the step when none of them holds an entry. Invoke the `auto-learnings` skill with
    `review my learnings` and run its review over those files, each project's from that
    project's folder. A global entry the user promotes goes to every `user_write_to` file,
-   and a project entry to that project's `write_to`, kept out of git as in step 7.
+   and a project entry to that project's `write_to` files, kept out of git as in step 7.
    The user approved these entries when they were saved, so they need no
    session quotes and no gate. When the skill is not installed, name the files and stop.
 
@@ -120,8 +129,8 @@ entries is dropped; step 8 reviews the entries as they are.
 
 The batch steps with five changes:
 
-- **Prepare** becomes `retro.py files --root <root>`; its `write_to` is the project
-  target, `user_write_to` the user targets, its `targets` and `context` are the memory
+- **Prepare** becomes `retro.py files --root <root>`; its `write_to` lists the project
+  targets, `user_write_to` the user targets, its `targets` and `context` are the memory
   files, and its `skills` are the skills.
 - **Analyze**: grade this conversation yourself against
   [`references/analyze.md`](references/analyze.md), quoting only what was said before

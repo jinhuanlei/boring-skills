@@ -130,7 +130,8 @@ def test_routes_sessions_by_their_own_repository(tmp):
     stores = lambda sid: [f.split("/.learnings/")[1] for f in by[sid]["memory_files"] if "/.learnings/" in f]
     assert stores("api") == ["global.md", "project.md"] and stores("top") == ["global.md"], by
     assert not any(".learnings" in f for f in m["user"]["targets"] + m["projects"][by["api"]["project"]]["targets"])
-    assert m["projects"][by["api"]["project"]]["write_to"].endswith("work/api/CLAUDE.local.md")
+    [local] = m["projects"][by["api"]["project"]]["write_to"]
+    assert local.endswith("work/api/CLAUDE.local.md"), local
     open(os.path.join(nested, "CLAUDE.local.md"), "w").write("# mine\n")
 
     pfile = os.path.join(tmp, "routed.json")
@@ -182,13 +183,44 @@ def test_user_lessons_reach_every_installed_agent(tmp):
     subprocess.run(["git", "init", "-q", repo], check=True)
     for name in ("AGENTS.md", "CLAUDE.md"):
         open(os.path.join(repo, name), "w").write("- shared\n")
-    files = retro.memory_files(repo, user=False)
-    assert files["write_to"].endswith("repo/CLAUDE.local.md") and files["creates"] and not files["ignored"], files
-    assert files["targets"] == [] and len(files["context"]) == 2, "shared files are only read"
-    assert retro.target_blocked({"scope": "project", "target": os.path.join(repo, "CLAUDE.md")}, repo)
-    assert not retro.target_blocked({"scope": "project", "target": os.path.join(repo, "CLAUDE.local.md")}, repo)
+    claude_local, agents_local = (os.path.join(repo, n) for n in ("CLAUDE.local.md", "AGENTS.local.md"))
+    blocked = lambda path: retro.target_blocked({"scope": "project", "target": path}, repo)
+    names = lambda key: [os.path.basename(p) for p in retro.memory_files(repo, user=False)[key]]
+    assert names("write_to") == ["CLAUDE.local.md"] and names("not_ignored") == ["CLAUDE.local.md"]
+    assert names("targets") == [] and len(names("context")) == 2, "shared files are only read"
+    assert blocked(os.path.join(repo, "CLAUDE.md")) and blocked(agents_local) and not blocked(claude_local)
+    os.environ["CODEX_HOME"] = codex
+    assert names("write_to") == ["CLAUDE.local.md", "AGENTS.local.md"] and not blocked(agents_local)
     open(os.path.join(repo, ".git", "info", "exclude"), "a").write("\nCLAUDE.local.md\n")
-    assert retro.memory_files(repo, user=False)["ignored"]
+    assert names("not_ignored") == ["AGENTS.local.md"]
+    open(agents_local, "w").write("- mine\n")
+    assert names("targets") == [], "Claude sessions never loaded AGENTS.local.md"
+    os.symlink(agents_local, claude_local)
+    assert names("write_to") == ["AGENTS.local.md"] and names("targets") == ["CLAUDE.local.md", "AGENTS.local.md"]
+    del os.environ["CODEX_HOME"]
+
+    # localMode off: the shared files take the lessons, and none of them is hidden from git.
+    os.remove(claude_local)
+    os.makedirs(os.path.join(tmp, ".config", "retro"))
+    config = os.path.join(tmp, ".config", "retro", "config.json")
+    json.dump({"localMode": False}, open(config, "w"))
+    assert names("write_to") == ["CLAUDE.md", "AGENTS.md"] and names("not_ignored") == []
+    assert not blocked(os.path.join(repo, "CLAUDE.md")) and not blocked(os.path.join(repo, "AGENTS.md"))
+    open(os.path.join(repo, "CLAUDE.md"), "w").write("<!-- pointer -->\n\n@./AGENTS.md\n")
+    assert names("write_to") == ["AGENTS.md"]
+    os.remove(os.path.join(repo, "CLAUDE.md"))
+    assert names("write_to") == ["AGENTS.md"], "an AGENTS.md-only project gets no new CLAUDE.md"
+    os.remove(os.path.join(repo, "AGENTS.md"))
+    assert names("write_to") == ["CLAUDE.md"]
+    os.environ["CODEX_HOME"] = codex
+    assert names("write_to") == ["CLAUDE.md", "AGENTS.md"]
+    del os.environ["CODEX_HOME"]
+    json.dump({"localMode": "no"}, open(config, "w"))
+    try:
+        retro.memory_files(repo, user=False)
+        raise AssertionError("a localMode that is not a boolean must stop the script")
+    except SystemExit:
+        pass
 
 
 def test_edits_only_skills_the_user_owns(tmp):

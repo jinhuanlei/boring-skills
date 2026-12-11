@@ -7,8 +7,10 @@ gate proposed memory edits on verified quotes. The model judges; this script cou
   retro.py files --root PATH
 
 Stdlib only. Reads ~/.claude/projects (and $CLAUDE_CONFIG_DIR/projects); writes only
-under --out. ~/.config/retro/config.json takes two lists of skill names or folders holding
-skills: `exclude` (never editable) and `include` (when set, only these can be editable).
+under --out. ~/.config/retro/config.json takes `localMode` (default true: project lessons go
+to uncommitted local files, false: to the shared CLAUDE.md and AGENTS.md) and two lists of
+skill names or folders holding skills: `exclude` (never editable) and `include` (when set,
+only these can be editable).
 """
 import argparse, functools, glob, json, os, re, subprocess, sys, tempfile, time
 
@@ -188,9 +190,9 @@ def read_json(path):
         return {}
 
 
-def skill_filters():
-    """`exclude` and `include` from the config; a missing `include` is None. A file that
-    cannot be read as lists stops the script: guessing could make everything editable."""
+def read_config():
+    """The user's config. One that cannot be read as written stops the script: guessing could
+    make a skill editable or put lessons in a committed file."""
     config = os.path.expanduser("~/.config/retro/config.json")
     try:
         with open(config, encoding="utf-8") as f:
@@ -201,11 +203,19 @@ def skill_filters():
         raise SystemExit(f"{config}: {e}")
     if not isinstance(data, dict):
         raise SystemExit(f"{config}: must be a JSON object")
+    if not isinstance(data.get("localMode", True), bool):
+        raise SystemExit(f"{config}: localMode must be true or false")
     for key in ("exclude", "include"):
         value = data.get(key)
         # A bare string would be read letter by letter, and its "/" would match every skill.
         if value is not None and not (isinstance(value, list) and all(isinstance(e, str) for e in value)):
             raise SystemExit(f"{config}: {key} must be a list of strings")
+    return data
+
+
+def skill_filters():
+    """`exclude` and `include` from the config; a missing `include` is None."""
+    data = read_config()
     return data.get("exclude") or [], data.get("include")
 
 
@@ -347,18 +357,27 @@ def only_import(path):
     return os.path.realpath(os.path.join(os.path.dirname(path), os.path.expanduser(lines[0][1:])))
 
 
+def codex_home():
+    """Codex's config folder, or None when Codex is not installed."""
+    home = os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex")
+    return home if os.path.isdir(home) else None
+
+
+def once(claude, codex):
+    """Both files, or only Codex's when Claude's already hands it over (symlink or bare `@` import)."""
+    shared = os.path.realpath(codex) in (os.path.realpath(claude), only_import(claude))
+    return [codex] if shared else [claude, codex]
+
+
 def user_files():
     """The global instruction file of each installed agent: a user lesson goes to all of them."""
     claude = os.path.join(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")), "CLAUDE.md")
-    codex_home = os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex")
-    if not os.path.isdir(codex_home):
+    home = codex_home()
+    if not home:
         return [claude]
     # Codex reads only the first non-empty of these two.
-    override = os.path.join(codex_home, "AGENTS.override.md")
-    codex = override if os.path.isfile(override) and os.path.getsize(override) else os.path.join(codex_home, "AGENTS.md")
-    # A symlink or a bare `@` import already hands Claude Code the Codex file: write it once.
-    shared = os.path.realpath(codex) in (os.path.realpath(claude), only_import(claude))
-    return [codex] if shared else [claude, codex]
+    override = os.path.join(home, "AGENTS.override.md")
+    return once(claude, override if os.path.isfile(override) and os.path.getsize(override) else os.path.join(home, "AGENTS.md"))
 
 
 def ignored(path):
@@ -370,8 +389,8 @@ def ignored(path):
 def memory_files(root, user=True):
     """Memory files a session loads, as `targets` (writable) and `context` (read-only: the
     retro must see it so it never proposes a rule the user already has). With a root, also
-    `write_to`: the one file project lessons go to, whether writing it creates it, and
-    whether git ignores it.
+    `local_mode`, `write_to`: every file a project lesson goes to, and `not_ignored`: the
+    local ones git would pick up.
     With `user`, also `user_write_to`: every file a user lesson goes to."""
     claude_dir = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
     targets, context, out = [], [], {}
@@ -385,16 +404,31 @@ def memory_files(root, user=True):
         context.append(os.path.expanduser("~/.learnings/global.md"))  # auto-learnings store
     if root:
         # Project lessons stay in the user's own uncommitted file; the shared ones are only read.
-        local = os.path.join(root, "CLAUDE.local.md")
-        targets.append(local)
-        context += [os.path.join(root, n) for n in ("AGENTS.md", "CLAUDE.md")]
+        # localMode (default) keeps project lessons in the user's own uncommitted files and
+        # only reads the shared ones. Codex does not load AGENTS.local.md by itself: SKILL.md
+        # has the retro point its global file at it.
+        local_mode = read_config().get("localMode", True)
+        suffix = ".local.md" if local_mode else ".md"
+        claude, agents = os.path.join(root, "CLAUDE" + suffix), os.path.join(root, "AGENTS" + suffix)
+        has_agents = not local_mode and os.path.isfile(agents)
+        if has_agents and not os.path.isfile(claude):
+            write = [agents]
+        else:
+            write = once(claude, agents) if has_agents or codex_home() else [claude]
+        shared = [os.path.join(root, n) for n in ("AGENTS.md", "CLAUDE.md")]
+        if local_mode:
+            targets += [claude] if claude in write else [claude, *write]
+            context += shared
+        else:
+            targets += [*shared, os.path.join(root, "CLAUDE.local.md")]
         context += sorted(glob.glob(os.path.join(root, ".claude", "rules", "*.md")))
         # Claude Code's per-project auto memory: its index loads into every session here.
         context.append(os.path.join(claude_dir, "projects", re.sub(r"[^A-Za-z0-9]", "-", root), "memory", "MEMORY.md"))
         # shortcut: only the root's auto-learnings store, so one in a subfolder is missed;
         # port project_dir from auto-learnings/scripts/lib.sh if that comes up.
         context.append(os.path.join(root, ".learnings", "project.md"))
-        out.update(write_to=shown(local), creates=not os.path.isfile(local), ignored=ignored(local))
+        out.update(local_mode=local_mode, write_to=[shown(p) for p in write],
+                   not_ignored=[shown(p) for p in write if local_mode and not ignored(p)])
     return {"targets": [shown(p) for p in targets if os.path.isfile(p)],
             "context": [shown(p) for p in context if os.path.isfile(p)], **out}
 
@@ -418,7 +452,7 @@ def target_blocked(p, project):
         if not project:
             return "project scope needs a project"
         files = memory_files(project, user=False)
-        allowed = [os.path.expanduser(f) for f in (*files["targets"], files["write_to"])]
+        allowed = [os.path.expanduser(f) for f in (*files["targets"], *files["write_to"])]
     elif scope == "skill":
         inventory = skills(project)
         found = inventory.get(p.get("skill"))

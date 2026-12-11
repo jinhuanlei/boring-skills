@@ -20,9 +20,9 @@ Requires Python 3 (stdlib only) and `git`. A new skill is picked up by the next 
 
 | Command | Reads | Writes (after you accept) |
 |---|---|---|
-| `/retro` | This conversation, up to where you typed `/retro` | The current project's `CLAUDE.local.md`, your global instruction files |
+| `/retro` | This conversation, up to where you typed `/retro` | The current project's [instruction files](#where-each-lesson-is-written), your global instruction files |
 | `/retro batch [7d]` | This repository's sessions from the last 7 days | Same as above, then a [review of your learnings](#learnings-review) |
-| `/retro batch [7d] --all-projects` | Sessions from every project on this machine, last 7 days | Your global instruction files and each project's `CLAUDE.local.md`, then the same review |
+| `/retro batch [7d] --all-projects` | Sessions from every project on this machine, last 7 days | Your global instruction files and each project's own, then the same review |
 
 Use `/retro` at the end of a session that went badly. Use `/retro batch` about once a week. A batch reads the last 7 days unless you pass another span (`/retro batch 30d`, or hours like `12h`); go longer when you use Claude Code less often. A batch only proposes lessons seen in at least two separate sessions, so it needs enough history to work with.
 
@@ -37,15 +37,31 @@ Running from a parent folder that holds many repositories (such as `~/code`)? Us
 Each finding is about **you** (how you want any agent to work), **the project** (this codebase's conventions, commands, traps), or **a skill** the session used (its instructions were wrong or missed a case).
 
 - **You** go to the global instruction file of every agent you have installed: Claude Code's `~/.claude/CLAUDE.md`, and Codex's `~/.codex/AGENTS.md` when `~/.codex` (or `$CODEX_HOME`) exists. Codex reads `AGENTS.override.md` instead when that file has content, so the lesson goes there. If `CLAUDE.md` only imports the Codex file, or is the same file through a symlink, it is written once.
-- **Project** goes to the project's `CLAUDE.local.md`, your own uncommitted file, created if missing. If git does not ignore it yet, it is added to `.git/info/exclude`, never to `.gitignore`. The shared `CLAUDE.md` and `AGENTS.md` are only read: a rule there that was ignored gets sharper wording in `CLAUDE.local.md`, and a rule there that did harm is reported as a note. Name a different file during review to override. Codex does not read `CLAUDE.local.md`, so it does not see project lessons.
+- **Project** goes where [`localMode`](#local-mode) says: by default to your own uncommitted files in the project. Name a different file during review to override.
+- Codex does not load `AGENTS.local.md` by itself. The first time one is written, the review also proposes one line for your global Codex file telling it to read that file. Codex follows it as an instruction, so loading is not guaranteed the way it is for `AGENTS.md`.
 - A root that is not a git repository (such as a folder of repos) is its own project. Its `CLAUDE.local.md` may load in the repos below it too, so treat that file as close to user scope.
 - **Skill** goes to that skill's own files, but only when the skill is yours (see below). The edit is made at the skill's real path, so a skill symlinked from your repo changes in that repo. For any other skill, the lesson is reported as a note naming the skill.
 
-Everything else that loads into a session is read as **context** and never edited by a proposal: the project's `CLAUDE.md` and `AGENTS.md`, `~/.claude/rules/*.md`, the project's `.claude/rules/*.md`, Claude Code's auto memory (`MEMORY.md`), plugins, and the [auto-learnings](auto-learnings.md) stores (`~/.learnings/global.md` and `.learnings/project.md`). A lesson already stated there is dropped.
+### Local mode
+
+Set in `~/.config/retro/config.json`. It applies to every project.
+
+```json
+{"localMode": false}
+```
+
+| `localMode` | Project lessons go to | Shared `CLAUDE.md` and `AGENTS.md` |
+|---|---|---|
+| `true` (default) | `CLAUDE.local.md`, plus `AGENTS.local.md` when `~/.codex` exists | Only read. A rule there that was ignored gets sharper wording in your local file; one that did harm is reported as a note |
+| `false` | `CLAUDE.md`, plus `AGENTS.md` when it exists or Codex is installed. Only `AGENTS.md` when `CLAUDE.md` is missing or just imports it | Edited, and committed with the repository |
+
+Missing files are created. In local mode, a file git does not ignore yet is added to `.git/info/exclude`, never to `.gitignore`.
+
+Everything else that loads into a session is read as **context** and never edited by a proposal: the project's `CLAUDE.md` and `AGENTS.md` (in local mode), `~/.claude/rules/*.md`, the project's `.claude/rules/*.md`, Claude Code's auto memory (`MEMORY.md`), plugins, and the [auto-learnings](auto-learnings.md) stores (`~/.learnings/global.md` and `.learnings/project.md`). A lesson already stated there is dropped.
 
 ### Learnings review
 
-A batch ends by listing every entry in your learnings stores, if you use auto-learnings. You choose per entry: keep, rewrite, move between global and project, promote to an instruction file (your global ones for a global entry, `CLAUDE.local.md` for a project entry), move to an on-demand file, or delete. Entries you do not name stay as they are. You approved these entries when they were saved, so they need no session quotes. An entry that looks out of date is marked with the reason.
+A batch ends by listing every entry in your learnings stores, if you use auto-learnings. You choose per entry: keep, rewrite, move between global and project, promote to an instruction file (your global ones for a global entry, the project's files for a project entry), move to an on-demand file, or delete. Entries you do not name stay as they are. You approved these entries when they were saved, so they need no session quotes. An entry that looks out of date is marked with the reason.
 
 With `--all-projects`, only projects with sessions in that time span are reviewed. Only the store at a repository's root is read; one in a subfolder is missed.
 
@@ -59,7 +75,7 @@ The script decides, from the skill's real path (after following symlinks). A ski
 4. `include` is set in the same file and does not match it.
 5. `include` is not set and its real path is not inside a git repository.
 
-So without `include`, a skill symlinked from your own repo is editable, and a copied folder with no git history is not. The gate enforces this with an allowlist: a `user` proposal may only write those global instruction files, a `project` proposal only that project's `CLAUDE.local.md`, and a `skill` proposal only files inside an editable skill. Anything else is held, including a skill that is not yours. A `skill` proposal also only counts sessions that actually used that skill (through the Skill tool or its slash command).
+So without `include`, a skill symlinked from your own repo is editable, and a copied folder with no git history is not. The gate enforces this with an allowlist: a `user` proposal may only write those global instruction files, a `project` proposal only that project's instruction files for the current [local mode](#local-mode), and a `skill` proposal only files inside an editable skill. Anything else is held, including a skill that is not yours. A `skill` proposal also only counts sessions that actually used that skill (through the Skill tool or its slash command).
 
 ### Naming your skill folders
 
