@@ -361,10 +361,17 @@ def user_files():
     return [codex] if shared else [claude, codex]
 
 
+def ignored(path):
+    """False only when git would pick `path` up. Outside git there is nothing to commit."""
+    return subprocess.run(["git", "-C", os.path.dirname(path), "check-ignore", "-q", path],
+                          capture_output=True, timeout=10).returncode != 1
+
+
 def memory_files(root, user=True):
     """Memory files a session loads, as `targets` (writable) and `context` (read-only: the
     retro must see it so it never proposes a rule the user already has). With a root, also
-    `write_to`: the one file project lessons go to, and whether writing it creates it.
+    `write_to`: the one file project lessons go to, whether writing it creates it, and
+    whether git ignores it.
     With `user`, also `user_write_to`: every file a user lesson goes to."""
     claude_dir = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
     targets, context, out = [], [], {}
@@ -377,20 +384,17 @@ def memory_files(root, user=True):
         context += sorted(glob.glob(os.path.join(claude_dir, "rules", "*.md")))
         context.append(os.path.expanduser("~/.learnings/global.md"))  # auto-learnings store
     if root:
-        names = {n: os.path.join(root, n) for n in ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md")}
-        targets += list(names.values())
+        # Project lessons stay in the user's own uncommitted file; the shared ones are only read.
+        local = os.path.join(root, "CLAUDE.local.md")
+        targets.append(local)
+        context += [os.path.join(root, n) for n in ("AGENTS.md", "CLAUDE.md")]
         context += sorted(glob.glob(os.path.join(root, ".claude", "rules", "*.md")))
         # Claude Code's per-project auto memory: its index loads into every session here.
         context.append(os.path.join(claude_dir, "projects", re.sub(r"[^A-Za-z0-9]", "-", root), "memory", "MEMORY.md"))
         # shortcut: only the root's auto-learnings store, so one in a subfolder is missed;
         # port project_dir from auto-learnings/scripts/lib.sh if that comes up.
         context.append(os.path.join(root, ".learnings", "project.md"))
-        agents, claude, local = names["AGENTS.md"], names["CLAUDE.md"], names["CLAUDE.local.md"]
-        pointer = only_import(claude) == os.path.realpath(agents)
-        write_to = agents if os.path.isfile(agents) and (pointer or not os.path.isfile(claude)) else claude
-        # An existing local file is the user's own, uncommitted memory: personal lessons go there.
-        write_to = local if os.path.isfile(local) else write_to
-        out.update(write_to=shown(write_to), creates=not os.path.isfile(write_to))
+        out.update(write_to=shown(local), creates=not os.path.isfile(local), ignored=ignored(local))
     return {"targets": [shown(p) for p in targets if os.path.isfile(p)],
             "context": [shown(p) for p in context if os.path.isfile(p)], **out}
 

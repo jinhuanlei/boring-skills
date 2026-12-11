@@ -130,9 +130,8 @@ def test_routes_sessions_by_their_own_repository(tmp):
     stores = lambda sid: [f.split("/.learnings/")[1] for f in by[sid]["memory_files"] if "/.learnings/" in f]
     assert stores("api") == ["global.md", "project.md"] and stores("top") == ["global.md"], by
     assert not any(".learnings" in f for f in m["user"]["targets"] + m["projects"][by["api"]["project"]]["targets"])
-    assert m["projects"][by["api"]["project"]]["write_to"].endswith("work/api/CLAUDE.md")
+    assert m["projects"][by["api"]["project"]]["write_to"].endswith("work/api/CLAUDE.local.md")
     open(os.path.join(nested, "CLAUDE.local.md"), "w").write("# mine\n")
-    assert retro.memory_files(nested, user=False)["write_to"].endswith("work/api/CLAUDE.local.md")
 
     pfile = os.path.join(tmp, "routed.json")
     x = {"id": "x", "kind": "add", "scope": "project", "project": nested,
@@ -180,12 +179,16 @@ def test_user_lessons_reach_every_installed_agent(tmp):
     del os.environ["CODEX_HOME"]
 
     repo = os.path.realpath(os.path.join(tmp, "repo"))
-    os.makedirs(repo)
-    open(os.path.join(repo, "AGENTS.md"), "w").write("- rules\n")
-    open(os.path.join(repo, "CLAUDE.md"), "w").write("<!-- pointer -->\n\n@./AGENTS.md\n")
-    assert retro.memory_files(repo, user=False)["write_to"].endswith("repo/AGENTS.md")
-    open(os.path.join(repo, "CLAUDE.md"), "a").write("- a rule of its own\n")
-    assert retro.memory_files(repo, user=False)["write_to"].endswith("repo/CLAUDE.md")
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        open(os.path.join(repo, name), "w").write("- shared\n")
+    files = retro.memory_files(repo, user=False)
+    assert files["write_to"].endswith("repo/CLAUDE.local.md") and files["creates"] and not files["ignored"], files
+    assert files["targets"] == [] and len(files["context"]) == 2, "shared files are only read"
+    assert retro.target_blocked({"scope": "project", "target": os.path.join(repo, "CLAUDE.md")}, repo)
+    assert not retro.target_blocked({"scope": "project", "target": os.path.join(repo, "CLAUDE.local.md")}, repo)
+    open(os.path.join(repo, ".git", "info", "exclude"), "a").write("\nCLAUDE.local.md\n")
+    assert retro.memory_files(repo, user=False)["ignored"]
 
 
 def test_edits_only_skills_the_user_owns(tmp):
