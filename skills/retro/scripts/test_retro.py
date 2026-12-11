@@ -146,6 +146,48 @@ def test_routes_sessions_by_their_own_repository(tmp):
     assert not held["pass"] and held["reason"] == "target is not a project memory file", held
 
 
+def test_user_lessons_reach_every_installed_agent(tmp):
+    cfg, codex = os.path.join(tmp, "claude"), os.path.join(tmp, "codex")
+    store = os.path.join(cfg, "projects", "-x")
+    os.makedirs(store)
+    os.environ.update(HOME=tmp, CLAUDE_CONFIG_DIR=cfg, CODEX_HOME=codex)
+    claude_md, agents, override = (os.path.join(cfg, "CLAUDE.md"), os.path.join(codex, "AGENTS.md"),
+                                   os.path.join(codex, "AGENTS.override.md"))
+    open(claude_md, "w").write("# mine\n- be brief\n")
+    assert retro.user_files() == [claude_md], "Codex is not installed: nothing is created for it"
+    os.makedirs(codex)
+    assert retro.user_files() == [claude_md, agents]
+    open(override, "w").close()
+    assert retro.user_files() == [claude_md, agents], "Codex skips an empty override"
+    open(override, "w").write("- local\n")
+    assert retro.user_files() == [claude_md, override]
+    assert retro.memory_files(None)["targets"] == [retro.shown(claude_md)], "Claude sessions never loaded Codex's file"
+
+    write_session(store, "a", [line("user", "run the migration before tests")])
+    pfile = os.path.join(tmp, "user.json")
+    p = {"kind": "add", "scope": "user", "evidence": [{"session": "a", "quote": "run the migration before tests"}]}
+    json.dump({"proposals": [{**p, "id": "codex", "target": override}, {**p, "id": "shadowed", "target": agents}]},
+              open(pfile, "w"))
+    ok, held = run(["gate", pfile, "--min-sessions", "1"])["results"]
+    assert ok["pass"] and not held["pass"], (ok, held)
+
+    open(claude_md, "w").write(f"# shared\n\n@{override}\n")
+    assert retro.user_files() == [override]
+    assert retro.memory_files(None)["targets"] == [retro.shown(claude_md), retro.shown(override)]
+    os.remove(claude_md)
+    os.symlink(override, claude_md)
+    assert retro.user_files() == [override]
+    del os.environ["CODEX_HOME"]
+
+    repo = os.path.realpath(os.path.join(tmp, "repo"))
+    os.makedirs(repo)
+    open(os.path.join(repo, "AGENTS.md"), "w").write("- rules\n")
+    open(os.path.join(repo, "CLAUDE.md"), "w").write("<!-- pointer -->\n\n@./AGENTS.md\n")
+    assert retro.memory_files(repo, user=False)["write_to"].endswith("repo/AGENTS.md")
+    open(os.path.join(repo, "CLAUDE.md"), "a").write("- a rule of its own\n")
+    assert retro.memory_files(repo, user=False)["write_to"].endswith("repo/CLAUDE.md")
+
+
 def test_edits_only_skills_the_user_owns(tmp):
     cfg = os.path.join(tmp, "cfg3")
     store, skill_dir = os.path.join(cfg, "projects", "-x"), os.path.join(cfg, "skills")
@@ -229,6 +271,7 @@ def test_edits_only_skills_the_user_owns(tmp):
 
 
 if __name__ == "__main__":
+    os.environ.pop("CODEX_HOME", None)
     with tempfile.TemporaryDirectory() as tmp:
         sessions = os.path.join(tmp, "cfg", "projects", "-repo")
         os.makedirs(sessions)
@@ -237,6 +280,8 @@ if __name__ == "__main__":
         test_gate_counts_only_verified_quotes(tmp, sessions)
     with tempfile.TemporaryDirectory() as tmp:
         test_routes_sessions_by_their_own_repository(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_user_lessons_reach_every_installed_agent(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_edits_only_skills_the_user_owns(tmp)
     print("ok")

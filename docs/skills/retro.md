@@ -2,7 +2,7 @@
 
 A retrospective over your Claude Code sessions. It reads what actually happened (corrections you made, rules the agent ignored, mistakes no rule covers) and proposes a few small edits to your memory files. Every proposed edit carries verbatim quotes from real sessions, and a script checks those quotes against the raw transcripts before you see anything. Nothing is written until you accept it.
 
-Inspired by [backpass](https://github.com/kunchenguid/backpass), reduced to the core loop: Claude Code only, no API keys, no extra CLI, and only skills you own are ever edited.
+Inspired by [backpass](https://github.com/kunchenguid/backpass), reduced to the core loop: reads Claude Code sessions only, no API keys, no extra CLI, and only skills you own are ever edited.
 
 ---
 
@@ -20,11 +20,11 @@ Requires Python 3 (stdlib only) and `git`. A new skill is picked up by the next 
 
 | Command | Reads | Writes (after you accept) |
 |---|---|---|
-| `/retro` | This conversation, up to where you typed `/retro` | The current project's memory file, `~/.claude/CLAUDE.md` |
-| `/retro batch [7d]` | Sessions of the current repository in the window | Same as above, then a [review of your learnings](#learnings-review) |
-| `/retro batch [7d] --all-projects` | Every project's sessions in the window | `~/.claude/CLAUDE.md`, and each project's own memory file, then the same review |
+| `/retro` | This conversation, up to where you typed `/retro` | The current project's memory file, your global instruction files |
+| `/retro batch [7d]` | This repository's sessions from the last 7 days | Same as above, then a [review of your learnings](#learnings-review) |
+| `/retro batch [7d] --all-projects` | Sessions from every project on this machine, last 7 days | Your global instruction files and each project's own memory file, then the same review |
 
-Use `/retro` at the end of a session that went badly. Use `/retro batch` about once a week. The window defaults to the last 7 days; pass a longer one (`/retro batch 30d`, or hours like `12h`) when you use Claude Code less often. A batch only proposes lessons seen in at least two separate sessions, so the window needs enough history to work with.
+Use `/retro` at the end of a session that went badly. Use `/retro batch` about once a week. A batch reads the last 7 days unless you pass another span (`/retro batch 30d`, or hours like `12h`); go longer when you use Claude Code less often. A batch only proposes lessons seen in at least two separate sessions, so it needs enough history to work with.
 
 ### Which sessions count as "this project"
 
@@ -36,7 +36,7 @@ Running from a parent folder that holds many repositories (such as `~/code`)? Us
 
 Each finding is about **you** (how you want any agent to work), **the project** (this codebase's conventions, commands, traps), or **a skill** the session used (its instructions were wrong or missed a case).
 
-- **You** go to `~/.claude/CLAUDE.md`.
+- **You** go to the global instruction file of every agent you have installed: Claude Code's `~/.claude/CLAUDE.md`, and Codex's `~/.codex/AGENTS.md` when `~/.codex` (or `$CODEX_HOME`) exists. Codex reads `AGENTS.override.md` instead when that file has content, so the lesson goes there. If `CLAUDE.md` only imports the Codex file, or is the same file through a symlink, it is written once.
 - **Project** goes to the project's `CLAUDE.local.md` when it exists, since that is your own uncommitted file. Otherwise it goes to `CLAUDE.md`, or to `AGENTS.md` when `CLAUDE.md` is only an `@AGENTS.md` pointer. If the project has none of these, the proposal creates `CLAUDE.md` and says so. Name a different file during review to override.
 - A root that is not a git repository (such as a folder of repos) is its own project, but Claude Code also loads a parent folder's `CLAUDE.md` in every repo below it. Project lessons written there reach all nested repos, so treat that file as close to user scope.
 - **Skill** goes to that skill's own files, but only when the skill is yours (see below). The edit is made at the skill's real path, so a skill symlinked from your repo changes in that repo. For any other skill, the lesson is reported as a note naming the skill.
@@ -47,7 +47,7 @@ Everything else that loads into a session is read as **context** and never edite
 
 A batch ends by listing every entry in your learnings stores, if you use auto-learnings. You choose per entry: keep, rewrite, move between global and project, promote to `CLAUDE.md` or `AGENTS.md`, move to an on-demand file, or delete. Entries you do not name stay as they are. You approved these entries when they were saved, so they need no session quotes. An entry that looks out of date is marked with the reason.
 
-With `--all-projects`, only projects with sessions in the window are reviewed. Only the store at a repository's root is read; one in a subfolder is missed.
+With `--all-projects`, only projects with sessions in that time span are reviewed. Only the store at a repository's root is read; one in a subfolder is missed.
 
 ### Which skills count as yours
 
@@ -59,7 +59,7 @@ The script decides, from the skill's real path (after following symlinks). A ski
 4. `include` is set in the same file and does not match it.
 5. `include` is not set and its real path is not inside a git repository.
 
-So without `include`, a skill symlinked from your own repo is editable, and a copied folder with no git history is not. The gate enforces this with an allowlist: a `user` proposal may only write `~/.claude/CLAUDE.md`, a `project` proposal only that project's memory files, and a `skill` proposal only files inside an editable skill. Anything else is held, including a skill that is not yours. A `skill` proposal also only counts sessions that actually used that skill (through the Skill tool or its slash command).
+So without `include`, a skill symlinked from your own repo is editable, and a copied folder with no git history is not. The gate enforces this with an allowlist: a `user` proposal may only write those global instruction files, a `project` proposal only that project's memory files, and a `skill` proposal only files inside an editable skill. Anything else is held, including a skill that is not yours. A `skill` proposal also only counts sessions that actually used that skill (through the Skill tool or its slash command).
 
 ### Naming your skill folders
 

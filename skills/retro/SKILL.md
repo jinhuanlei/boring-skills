@@ -21,13 +21,18 @@ wherever the script takes it.
 |---|---|---|
 | `/retro` | this conversation, up to the moment the skill loaded | `--min-sessions 1` |
 | `/retro batch [7d]` | sessions whose own repository is the root; a nested repository's sessions belong to that repository | `--min-sessions 2` |
-| `/retro batch [7d] --all-projects` | every project's sessions, each tied to its own repository | `--min-sessions 2` |
+| `/retro batch [7d] --all-projects` | sessions of every project on this machine, each tied to its own repository | `--min-sessions 2` |
+
+`[7d]` limits a batch to sessions from the last 7 days; the user may give another span.
 
 ## Targets
 
-Every lesson lands in exactly one file, picked by its `scope`:
+A lesson's `scope` picks where it lands:
 
-- **`user` scope**: `~/.claude/CLAUDE.md`.
+- **`user` scope**: every file in `user_write_to`, the global instruction file of each
+  installed agent (Claude Code's `CLAUDE.md`, Codex's `AGENTS.md`). An `add` goes into each
+  one that does not already say it; a `rewrite` or `remove` changes each one that holds the
+  line. Set `target` to one of them.
 - **`project` scope**: the `write_to` file of the session's own project, from `projects` in
   the `prepare` manifest (or `retro.py files --root <root>`). `write_to` is
   `CLAUDE.local.md` when it exists; otherwise `AGENTS.md` when `CLAUDE.md` is only an
@@ -50,14 +55,14 @@ entries is dropped; step 8 reviews the entries as they are.
 
 ## Batch steps
 
-1. **Prepare.** Run `retro.py prepare --root <root> --since <window>` (or
-   `--all-projects` in place of `--root`). The window is the user's, else `7d`. It prints
+1. **Prepare.** Run `retro.py prepare --root <root> --since <span>` (or
+   `--all-projects` in place of `--root`). `<span>` is the user's, else `7d`. It prints
    a manifest: the `user` memory files, each project's memory files under `projects`,
    and one distilled trace per session (fork, resume and compact copies collapse into
    one), plus counts of what it skipped. Tell the user the session count per project and
    the skips. Zero sessions ends the retro.
-2. **Read memory.** Read every file in `user` and in each project's `targets` and
-   `context`. Done when you can say which lines each one holds.
+2. **Read memory.** Read every file in `user` (`user_write_to` included) and in each
+   project's `targets` and `context`. Done when you can say which lines each one holds.
 3. **Analyze.** For each manifest session, dispatch one subagent with `model: "haiku"`,
    whose prompt is [`references/analyze.md`](references/analyze.md) with `{TRACE}`,
    `{SESSION}`, `{MEMORY_FILES}` (that session's `memory_files`), and `{SKILLS}` (its
@@ -66,7 +71,8 @@ entries is dropped; step 8 reviews the entries as they are.
 4. **Cluster.** Merge findings that describe the same mistake or the same memory line.
    `user` findings merge across all projects; `project` findings merge only within one
    project; `skill` findings merge per skill. Read the `SKILL.md` of every editable skill
-   a finding names. Drop any that a target or context file already states. Then draft at
+   a finding names. Drop any that a target or context file already states; keep a `user`
+   one while a `user_write_to` file still lacks it. Then draft at
    most 5 proposals:
    - `kind`: `add` for a `gap`, `rewrite` for a `violated` line (sharper wording, same
      place), `remove` for a `harmful` line.
@@ -84,23 +90,24 @@ entries is dropped; step 8 reviews the entries as they are.
    `retro.py gate <that file> --min-sessions 2`. The script rejects a quote it cannot find,
    evidence for a `project` proposal from another project's session, evidence for a
    `skill` proposal from a session that never used the skill, and any target outside its
-   scope's files: `~/.claude/CLAUDE.md`, the project's memory files, or an editable
+   scope's files: the `user_write_to` files, the project's memory files, or an editable
    skill's folder. A proposal with `"pass": false` is held: list it with the
    script's reason and leave it out of the review. Done when every proposal shown to the
    user has `"pass": true`.
-6. **Review.** For each passing proposal show its id, the target file (and "creates this
-   file" when `creates` is true), the diff, the count of `verified_sessions`, and one or
+6. **Review.** For each passing proposal show its id, every file it will change (and
+   "creates this file" for one that does not exist yet), the diff, the count of
+   `verified_sessions`, and one or
    two quotes with their session id and date. Show each target's size before and after
    (`wc -c`). When the proposal's skill has a `warning`, show it with that proposal. Ask
    the user to reply with the ids to accept; every id not named is rejected.
-7. **Apply.** Edit the target files with the accepted proposals only. The proposal's
-   `target` is the routing decision: write that file directly, with no other memory skill
-   in between. Report what was written where and what was held.
+7. **Apply.** Edit the files shown in review with the accepted proposals only. They are
+   the routing decision: write them directly, with no other memory skill in between. Report what was written where and what was held.
 8. **Review learnings.** Run this last, also when no proposal passed. Take every
    `.learnings/` file in the manifest's `context` lists (`user` and each project), and
    skip the step when none of them holds an entry. Invoke the `auto-learnings` skill with
    `review my learnings` and run its review over those files, each project's from that
-   project's folder. The user approved these entries when they were saved, so they need no
+   project's folder. A global entry the user promotes goes to every `user_write_to` file.
+   The user approved these entries when they were saved, so they need no
    session quotes and no gate. When the skill is not installed, name the files and stop.
 
 ## Current-session steps
@@ -108,8 +115,8 @@ entries is dropped; step 8 reviews the entries as they are.
 The batch steps with five changes:
 
 - **Prepare** becomes `retro.py files --root <root>`; its `write_to` is the project
-  target, its `targets` and `context` are the memory files, and its `skills` are the
-  skills.
+  target, `user_write_to` the user targets, its `targets` and `context` are the memory
+  files, and its `skills` are the skills.
 - **Analyze**: grade this conversation yourself against
   [`references/analyze.md`](references/analyze.md), quoting only what was said before
   `/retro` was typed, with `current` as the session id.

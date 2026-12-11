@@ -336,14 +336,44 @@ def cmd_prepare(args):
     print()
 
 
+def only_import(path):
+    """The file `path` imports when that one `@` line is all it says, else None."""
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = [x.strip() for x in f if x.strip() and not x.strip().startswith(("#", "<!--"))]
+    if len(lines) != 1 or not lines[0].startswith("@"):
+        return None
+    return os.path.realpath(os.path.join(os.path.dirname(path), os.path.expanduser(lines[0][1:])))
+
+
+def user_files():
+    """The global instruction file of each installed agent: a user lesson goes to all of them."""
+    claude = os.path.join(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")), "CLAUDE.md")
+    codex_home = os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex")
+    if not os.path.isdir(codex_home):
+        return [claude]
+    # Codex reads only the first non-empty of these two.
+    override = os.path.join(codex_home, "AGENTS.override.md")
+    codex = override if os.path.isfile(override) and os.path.getsize(override) else os.path.join(codex_home, "AGENTS.md")
+    # A symlink or a bare `@` import already hands Claude Code the Codex file: write it once.
+    shared = os.path.realpath(codex) in (os.path.realpath(claude), only_import(claude))
+    return [codex] if shared else [claude, codex]
+
+
 def memory_files(root, user=True):
     """Memory files a session loads, as `targets` (writable) and `context` (read-only: the
     retro must see it so it never proposes a rule the user already has). With a root, also
-    `write_to`: the one file project lessons go to, and whether writing it creates it."""
+    `write_to`: the one file project lessons go to, and whether writing it creates it.
+    With `user`, also `user_write_to`: every file a user lesson goes to."""
     claude_dir = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
     targets, context, out = [], [], {}
     if user:
-        targets.append(os.path.join(claude_dir, "CLAUDE.md"))
+        write = user_files()
+        claude_md = os.path.join(claude_dir, "CLAUDE.md")
+        # A Claude Code session loaded the Codex file only when Claude's own file hands over to it.
+        targets += [claude_md] if claude_md in write else [claude_md, *write]
+        out["user_write_to"] = [shown(p) for p in write]
         context += sorted(glob.glob(os.path.join(claude_dir, "rules", "*.md")))
         context.append(os.path.expanduser("~/.learnings/global.md"))  # auto-learnings store
     if root:
@@ -356,12 +386,11 @@ def memory_files(root, user=True):
         # port project_dir from auto-learnings/scripts/lib.sh if that comes up.
         context.append(os.path.join(root, ".learnings", "project.md"))
         agents, claude, local = names["AGENTS.md"], names["CLAUDE.md"], names["CLAUDE.local.md"]
-        pointer = os.path.isfile(claude) and re.fullmatch(r"(\s*(#.*|<!--.*?-->)?\n)*\s*@(\./)?AGENTS\.md\s*",
-                                                           open(claude, encoding="utf-8", errors="replace").read())
+        pointer = only_import(claude) == os.path.realpath(agents)
         write_to = agents if os.path.isfile(agents) and (pointer or not os.path.isfile(claude)) else claude
         # An existing local file is the user's own, uncommitted memory: personal lessons go there.
         write_to = local if os.path.isfile(local) else write_to
-        out = {"write_to": shown(write_to), "creates": not os.path.isfile(write_to)}
+        out.update(write_to=shown(write_to), creates=not os.path.isfile(write_to))
     return {"targets": [shown(p) for p in targets if os.path.isfile(p)],
             "context": [shown(p) for p in context if os.path.isfile(p)], **out}
 
@@ -380,7 +409,7 @@ def target_blocked(p, project):
         return "no target"
     target = os.path.realpath(os.path.expanduser(raw))
     if scope == "user":
-        allowed = [os.path.join(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")), "CLAUDE.md")]
+        allowed = user_files()
     elif scope == "project":
         if not project:
             return "project scope needs a project"
