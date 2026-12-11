@@ -130,9 +130,3 @@ ln -s /path/to/boring-skills/skills/usage-lens ~/.claude/skills/usage-lens
 ```
 
 Then run `/usage-lens setup` to wire the hooks.
-
----
-
-## Design spec
-
-Full design rationale: [`docs/specs/2026-06-28-usage-lens-design.md`](../specs/2026-06-28-usage-lens-design.md)

@@ -39,4 +39,3 @@ Some skills need one-time setup after installing — check the individual guide.
 ## Docs
 
 - [`docs/skills/`](./docs/skills/) — per-skill guides (commands, config, storage)
-- [`docs/specs/`](./docs/specs/) — design specs for skills in development
