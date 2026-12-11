@@ -1,5 +1,9 @@
 ---
 name: tidy-skills
+metadata:
+  files:
+    - SKILL.md
+    - evals/
 description: >
   Audit installed agent skills for health problems and duplicates, then safely remove
   named skills after checking what depends on them. Invoke when the user wants to clean

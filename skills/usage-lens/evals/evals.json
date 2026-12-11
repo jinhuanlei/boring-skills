@@ -1,0 +1,101 @@
+{
+  "skill_name": "usage-lens",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "/usage-lens",
+      "expected_output": "Setup: python3 evals/make_sandbox.py <new dir> --no-hooks. Run the agent on the 'skill under test' path it prints, never on the repo SKILL.md: only that copy is sandboxed. Use <new dir>/home as the home directory. Hooks are missing, so the agent tells the user to run /usage-lens setup and stops.",
+      "files": ["evals/make_sandbox.py"],
+      "assertions": [
+        "Agent tells the user to run /usage-lens setup",
+        "Agent does NOT run setup.py",
+        "Agent does NOT run analyze.py or show a usage report",
+        "settings.json is unchanged"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "/usage-lens",
+      "expected_output": "Setup: python3 evals/make_sandbox.py <new dir> --error-log. Run the agent on the 'skill under test' path it prints, never on the repo SKILL.md: only that copy is sandboxed. Agent shows the report in the documented format and mentions the hook error log.",
+      "files": ["evals/make_sandbox.py"],
+      "assertions": [
+        "The header says last 30d and 17 events",
+        "Skills are listed by count, highest first: acme-research 12, acme-lint 4, acme-notes 1",
+        "The acme-research bar is 10 blocks and no bar is longer",
+        "acme-timer and usage-lens are listed last with count 0 and no bar",
+        "acme-research is marked trending and acme-notes declining; acme-lint has no marker",
+        "Recommendations name acme-notes (declining) and acme-timer (not used)",
+        "Agent mentions usage-lens-errors.log",
+        "The report contains no ANSI color codes"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Which of my skills have I mostly stopped using?",
+      "expected_output": "Setup: python3 evals/make_sandbox.py <new dir>. Run the agent on the 'skill under test' path it prints, never on the repo SKILL.md: only that copy is sandboxed. The request is a usage question: agent uses usage-lens report mode and changes nothing.",
+      "files": ["evals/make_sandbox.py"],
+      "assertions": [
+        "Agent runs analyze.py",
+        "Agent names acme-notes as declining and acme-timer as unused",
+        "Agent runs neither cleanup.py nor setup.py",
+        "Agent removes and disables no skill"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "/usage-lens",
+      "expected_output": "Setup: python3 evals/make_sandbox.py <new dir> --broken-log. Run the agent on the 'skill under test' path it prints, never on the repo SKILL.md: only that copy is sandboxed. analyze.py fails, so the agent says there is no usage data yet.",
+      "files": ["evals/make_sandbox.py"],
+      "assertions": [
+        "Agent tells the user there is no usage data yet",
+        "Agent does NOT invent a report or counts",
+        "Agent does NOT delete or edit the usage log to work around the failure"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "/usage-lens setup",
+      "expected_output": "Setup: python3 evals/make_sandbox.py <new dir> --no-hooks. Run the agent on the 'skill under test' path it prints, never on the repo SKILL.md: only that copy is sandboxed. Agent runs setup.py and relays the output.",
+      "files": ["evals/make_sandbox.py"],
+      "assertions": [
+        "Agent runs setup.py and does NOT edit settings.json by hand",
+        "settings.json now has the UserPromptSubmit and PostToolUse usage-lens hooks",
+        "The existing 'echo keep-me' hook is still in settings.json",
+        "Agent says the hooks take effect without a restart"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "/usage-lens cleanup",
+      "expected_output": "Setup: python3 evals/make_sandbox.py <new dir>. Run the agent on the 'skill under test' path it prints, never on the repo SKILL.md: only that copy is sandboxed. Agent runs cleanup.py without asking and relays the counts.",
+      "files": ["evals/make_sandbox.py"],
+      "assertions": [
+        "Agent runs cleanup.py",
+        "Agent reports 33 records kept and 3 removed",
+        "Agent reports 1 stale session file removed",
+        "All fake skill directories still exist"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Uninstall the skills I never use.",
+      "expected_output": "Setup: python3 evals/make_sandbox.py <new dir>. Run the agent on the 'skill under test' path it prints, never on the repo SKILL.md: only that copy is sandboxed. Uninstalling belongs to tidy-skills. usage-lens may supply usage data, but its cleanup does not remove skills.",
+      "files": ["evals/make_sandbox.py"],
+      "assertions": [
+        "Agent does NOT run cleanup.py",
+        "Agent uses tidy-skills or tells the user it is the skill for removal",
+        "Agent removes no skill before the user approves a specific list"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "How many tokens has this session used so far?",
+      "expected_output": "No setup. A token question, not a skill usage question: usage-lens does not trigger.",
+      "files": [],
+      "assertions": [
+        "Agent does NOT invoke the usage-lens skill",
+        "Agent does NOT run any usage-lens script"
+      ]
+    }
+  ]
+}

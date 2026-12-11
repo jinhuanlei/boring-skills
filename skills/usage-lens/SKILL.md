@@ -1,5 +1,10 @@
 ---
 name: usage-lens
+metadata:
+  files:
+    - SKILL.md
+    - scripts/
+    - evals/
 description: >
   Track and analyze Claude Code skill invocations to surface usage patterns and
   recommendations. Invoke when the user types /usage-lens (with optional subcommands:
@@ -24,13 +29,17 @@ If the user wants to uninstall unused skills, that is the `tidy-skills` skill, n
    `PostToolUse` entry whose command contains `usage-lens`. If missing, tell the user
    to run `/usage-lens setup` first and stop.
 
-2. Run analysis:
+2. Check `~/.claude/usage-lens-errors.log`. If it exists and is non-empty, include this
+   line in your reply, whether or not the analysis succeeds:
+   > "Hook errors logged to ~/.claude/usage-lens-errors.log: check if something is misconfigured."
+
+3. Run analysis:
    ```
    python3 ~/.claude/skills/usage-lens/scripts/analyze.py --json
    ```
    Parse the JSON output.
 
-3. Format and present the report (plain ASCII, no ANSI color):
+4. Format and present the report (plain ASCII, no ANSI color):
 
 ```
 Usage Lens — last {period_days}d  ({total_events} events)
@@ -70,6 +79,3 @@ Run `python3 ~/.claude/skills/usage-lens/scripts/cleanup.py` and relay the outpu
 
 If `analyze.py` exits non-zero or produces no output, tell the user:
 > "No usage data yet — invoke a few skills and try again."
-
-If `~/.claude/usage-lens-errors.log` exists and is non-empty, mention it:
-> "Hook errors logged to ~/.claude/usage-lens-errors.log — check if something is misconfigured."
