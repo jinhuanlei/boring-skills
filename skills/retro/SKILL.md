@@ -144,13 +144,16 @@ entries is dropped; step 8 reviews the entries as they are.
    one or two quotes, and ask for the ids to accept. Every id not named is rejected.
 7. **Apply.** The output of a `review` that exited 0 (also `proposals.decisions.json`) is
    the user's answer: they pressed Submit on the page. It holds `changes` for the accepted
-   ids only, and `held` with each reason. Make exactly those edits, without asking again
-   in chat: in each `file`, replace `old` with `new`; an empty `old` adds `new` where the
-   file keeps such rules, creating the file when missing. They are the routing decision:
-   write them directly, with no other memory skill in between. Before writing a file in a
-   project's `not_ignored`, add its name to the file that `git rev-parse --git-path
-   info/exclude` names there; `.gitignore` is committed, so leave it. Report what was
-   written where and what was held.
+   ids only, planned from the files as they were at Submit, and `held` with each reason,
+   including accepted ones the files already covered by then. Make exactly those edits,
+   without asking again in chat. Read each file just before you edit it, since another
+   retro may have written since: leave out an `add` the file already says, and report a
+   `rewrite` or `remove` whose `old` is gone. In each `file`, replace `old` with `new`; an
+   empty `old` adds `new` where the file keeps such rules, creating the file when missing.
+   They are the routing decision: write them directly, with no other memory skill in
+   between. Before writing a file in a project's `not_ignored`, add its name to the file
+   that `git rev-parse --git-path info/exclude` names there; `.gitignore` is committed, so
+   leave it. Report what was written where and what was held.
 8. **Review learnings.** Run this last, also when no proposal passed. Take every
    `.learnings/` file in the manifest's `context` lists (`user` and each project), and
    skip the step when none of them holds an entry. Invoke the `auto-learnings` skill with

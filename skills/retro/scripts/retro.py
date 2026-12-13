@@ -700,9 +700,14 @@ def planned_changes(p, project):
         files = [target]
     if target not in [os.path.realpath(f) for f in files]:  # another file the scope allows
         files = [target] if kind == "add" else [*files, target]
-    files = [f for f in files if (new not in read_text(f) if kind == "add" else old in read_text(f))]
+    def said(text):  # `new` is there already; `old` may be part of it, when a rewrite extends a line
+        return bool(new) and new in (text if old in new else text.replace(old, ""))
+
+    texts = {f: read_text(f) for f in files}
+    files = [f for f, text in texts.items() if old in text and not said(text)]
     if not files:
-        return None, "every file already says it" if kind == "add" else "old text is not in the file(s) it would change"
+        return None, ("every file already says it" if any(map(said, texts.values()))
+                      else "old text is not in the file(s) it would change")
     changes = [{"file": f, "old": old, "new": new} for f in files]
     if kind != "remove" and any(os.path.basename(f) == "AGENTS.local.md" for f in files):
         pointer = codex_global(codex_dir())
@@ -752,7 +757,7 @@ def review_items(data, min_sessions):
             raise SystemExit(f"review: entry {e.get('id')!r} needs `choices` and a `default` among them")
         items.append({k: e.get(k) for k in ("id", "heading", "why", "badges", "warnings", "text", "choices",
                                             "default", "suggest")})
-    ids = [i["id"] for i in items]
+    ids = [i["id"] for i in items + held]
     if not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
         raise SystemExit(f"review: every item needs its own `id`, got {ids}")
     return items, held
@@ -843,10 +848,19 @@ def cmd_review(args):
     items, held = review_items(data, args.min_sessions)
     page = {"title": data.get("title") or "retro", "items": items, "held": held}
     choices = serve_review(page, stem, args.timeout, not args.no_open) if items else {}
-    result = {"choices": choices,
-              "changes": {i["id"]: [{k: c[k] for k in ("file", "old", "new")} for c in i["changes"]]
-                          for i in items if choices[i["id"]] == "accept" and i.get("changes")},
-              "held": [{"id": h["id"], "reason": h["reason"]} for h in held]}
+    result = {"choices": choices, "changes": {}, "held": [{"id": h["id"], "reason": h["reason"]} for h in held]}
+    proposals = {p.get("id"): p for p in data.get("proposals") or []}
+    for i in items:
+        if choices[i["id"]] != "accept" or not i.get("changes"):
+            continue
+        # The page may have waited for hours, and another retro may have written meanwhile:
+        # plan again from the files as they are now.
+        p = proposals[i["id"]]
+        changes, why = planned_changes(p, p.get("project") and git_root(os.path.expanduser(p["project"])))
+        if why:
+            result["held"].append({"id": i["id"], "reason": why})
+        else:
+            result["changes"][i["id"]] = [{"file": shown(c["file"]), "old": c["old"], "new": c["new"]} for c in changes]
     with open(decisions, "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2, ensure_ascii=False)
     json.dump(result, sys.stdout, indent=2, ensure_ascii=False)

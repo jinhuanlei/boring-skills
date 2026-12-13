@@ -327,6 +327,17 @@ def test_review_page_collects_only_the_users_choices(tmp):
                              env=env, capture_output=True, text=True, timeout=30)
     assert refused.returncode != 0 and "need `why`" in refused.stderr, refused.stderr
 
+    # Another retro writes the same rule while this page is open: it is not written twice.
+    longer = {**p, "id": "p1", "text": "- run tests with make test"}  # `old` is part of it
+    twice = os.path.join(tmp, "twice.json")
+    json.dump({"proposals": [longer]}, open(twice, "w"))
+    proc, url = start_review(twice, env)
+    open(claude_md, "w").write("- run tests with make test\n")
+    assert call(url + "submit", accept, Origin=url.rsplit("/", 2)[0])[0] == 200
+    result = json.loads(proc.communicate(timeout=10)[0])
+    assert result["changes"] == {} and result["held"] == [{"id": "p1", "reason": "every file already says it"}], result
+    open(claude_md, "w").write("- run tests with make\n")
+
     late = subprocess.run([sys.executable, os.path.join(HERE, "retro.py"), "review", path, "--no-open", "--timeout", "1"],
                           env=env, capture_output=True, text=True)
     assert late.returncode != 0 and "nothing is accepted" in late.stderr, late.stderr

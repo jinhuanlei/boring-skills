@@ -185,7 +185,7 @@ The findings open on a page in your browser instead of filling the chat. `retro.
 
 - Each card reads top to bottom: what went wrong, the rule that would be written, the file it goes to, and the quotes behind it (folded, marked "You said" or "The agent said").
 - The buttons say what they do ("Add this rule" or "Don't add"). An unanswered card counts as no.
-- The bottom button shows what will happen ("Apply 1 change and finish" or "Finish, change nothing"). Your session then wakes up, applies only what you accepted, and reports what it wrote.
+- The bottom button shows what will happen ("Apply 1 change and finish" or "Finish, change nothing"). Your session then wakes up, applies only what you accepted, and reports what it wrote. The files are read again when you submit, so a rule that another review wrote meanwhile is not written twice; it is reported as skipped.
 - Proposals the gate held are folded below the cards, with the reason.
 - The [learnings review](#learnings-review) uses the same page. Only the rules that may need a change are open; the rest are folded. Each one is kept unless you pick reword, move, move into instructions, load only when needed, or delete.
 - With more than three open cards, a wide window adds a list on the left to jump between them.
