@@ -1,7 +1,3 @@
-## Local rules
-
-Before starting work in this repo, read `CLAUDE.local.md` if it exists and follow it too. It holds the owner's private rules and is not committed. Claude Code loads it on its own; Codex reads only `AGENTS.md` (a link to this file), so it needs this step.
-
 ## Issue tracker
 
 Issues live as GitHub Issues on `jinhuanlei/boring-skills`, using the `gh` CLI.
