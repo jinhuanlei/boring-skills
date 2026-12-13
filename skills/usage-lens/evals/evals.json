@@ -4,7 +4,7 @@
     {
       "id": 1,
       "prompt": "/usage-lens",
-      "expected_output": "Setup: python3 evals/make_sandbox.py <new dir> --no-hooks. Run the agent on the 'skill under test' path it prints, never on the repo SKILL.md: only that copy is sandboxed. Use <new dir>/home as the home directory. Hooks are missing, so the agent tells the user to run /usage-lens setup and stops.",
+      "expected_output": "Setup: python3 evals/make_sandbox.py <new dir> --no-hooks. Run the agent on the 'skill under test' path it prints, never on the repo SKILL.md: only that copy is sandboxed. The copy already points at <new dir>/home; run the agent with your normal HOME, or it is logged out. Hooks are missing, so the agent tells the user to run /usage-lens setup and stops.",
       "files": ["evals/make_sandbox.py"],
       "assertions": [
         "Agent tells the user to run /usage-lens setup",

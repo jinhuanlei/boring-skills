@@ -97,7 +97,8 @@ def main():
             ("acme-notes", "declining"), ("acme-timer", "inactive"),
         }, out["recommendations"]
 
-    print(f"sandbox ready: HOME={home}")
+    print(f"sandbox ready: sandbox home={home}")
+    print("run `claude -p` with your normal HOME: it logs in from there, and the skill copy already points here")
     print(f"skill under test: {copy / 'SKILL.md'}")
 
 

@@ -130,7 +130,8 @@ def main():
     assert (claude / "acme-ghost").is_symlink() and not (claude / "acme-ghost").exists()
     (dest / "npx.log").unlink()  # the self-check call is not the agent's
 
-    print(f"sandbox ready: HOME={home}  project={project}")
+    print(f"sandbox ready: sandbox home={home}  project={project}")
+    print("run `claude -p` with your normal HOME: it logs in from there, and the skill copy already points here")
     print(f"skill under test: {skill}")
     print(f"call log: {dest / 'npx.log'}")
 
