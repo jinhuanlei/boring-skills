@@ -74,6 +74,12 @@
   .suggested { margin-left: 8px; font-size: 13px; font-weight: 600; color: var(--go); }
   .effect { display: block; font-size: 14px; color: var(--mute); overflow-wrap: anywhere; }
 
+  .note { margin-top: 12px; }
+  .note[hidden] { display: none; }
+  .note label { display: block; font-size: 14px; font-weight: 600; color: var(--mute); margin-bottom: 6px; }
+  .note textarea { display: block; width: 100%; min-height: 88px; padding: 10px 12px; border: 1px solid var(--mute); border-radius: 10px;
+    background: var(--card); color: var(--ink); font: inherit; resize: vertical; }
+  .note textarea:focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
   details { margin-top: 16px; }
   summary { cursor: pointer; width: fit-content; }
   blockquote { margin: 12px 0 0; padding: 0; }
@@ -214,8 +220,9 @@ function editBlocks(edits) {
 
 // What happens with the current pick; before any pick, what the suggestion would do.
 function preview(item, picked) {
-  if (picked === "discuss") return [el("p", {class: "head"}, "Nothing is written now"),
-    el("p", {}, "After you finish, your session brings this up in chat, so you can talk it through before deciding.")];
+  // Talk it over: show what was suggested, so a question can be about it; nothing is written.
+  if (picked === "discuss") return [preview(item, null)].flat().map((node, k) =>
+    k === 0 ? el("p", {class: "head"}, "Suggested change, not written: you talk it over in chat first") : node);
   const shown = picked || item.suggest || item.default;
   const edits = item.edits[shown] || [];
   if (edits.length) return [el("p", {class: "head"}, picked ? "What this changes" : "Suggested change"), editBlocks(edits)];
@@ -246,7 +253,7 @@ async function main() {
   const proposals = items.every(item => item.choices.includes("accept"));
   const noun = proposals ? "Change" : "Rule";
   const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
-  const answers = {};
+  const answers = {}, notes = {};
   const chosen = item => answers[item.id] || item.default;
   const changed = () => items.filter(item => ![item.default, "discuss"].includes(chosen(item)));
   const talk = () => items.filter(item => chosen(item) === "discuss");
@@ -271,14 +278,25 @@ async function main() {
           el("span", {class: "name"}, labelFor(choice, item)),
           choice === item.suggest && el("span", {class: "suggested"}, "Suggested"),
           el("span", {class: "effect"}, effect(item.edits[choice] || [], choice))))));
-    options.addEventListener("change", event => { answers[item.id] = event.target.value; show(); refresh(); });
+    const box = el("textarea", {id: `note-${item.id}`, maxlength: "4000",
+      placeholder: "For example: is this a one-off? Or: add it, but only for evals."});
+    box.addEventListener("input", () => { notes[item.id] = box.value; });
+    const note = el("div", {class: "note"},
+      el("label", {for: `note-${item.id}`}, "Your question or instruction for the session (optional)"), box);
+    note.hidden = true;
+    options.addEventListener("change", event => {
+      answers[item.id] = event.target.value;
+      note.hidden = event.target.value !== "discuss";
+      if (!note.hidden) box.focus();
+      show(); refresh();
+    });
     show();
     return el("section", {class: "card"},
       el("p", {class: "small mute"}, [`${noun} ${n} of ${items.length}`, item.heading, ...(item.badges || [])].filter(Boolean).join(" · ")),
       el("h2", {tabindex: "-1"}, item.why || ruleOf(item)),
       (item.warnings || []).map(text => el("p", {class: "small warn"}, text)),
       quoted(item.quotes || []),
-      view, options);
+      view, options, item.choices.includes("discuss") && note);
   }
 
   const cards = items.map((item, k) => card(item, k + 1));
@@ -296,7 +314,9 @@ async function main() {
     const jump = el("button", {type: "button", class: "link"}, `${noun} ${n + 1}: `,
       answers[item.id] ? labelFor(chosen(item), item) : proposals ? "not decided, so not added" : "not decided, so kept as is");
     jump.onclick = () => go(n);
-    return el("li", {}, jump, el("p", {class: "small mute text"}, ruleOf(item)));
+    const asked = chosen(item) === "discuss" && (notes[item.id] || "").trim();
+    return el("li", {}, jump, el("p", {class: "small mute text"}, ruleOf(item)),
+      asked && el("p", {class: "small text"}, `Your note: ${asked}`));
   }
 
   function fillEnd() {
@@ -358,12 +378,13 @@ async function main() {
   $("next").onclick = async () => {
     if (step < items.length) return go(step + 1);
     const count = changed().length;
-    const controls = document.querySelectorAll("button, input");
+    const controls = document.querySelectorAll("button, input, textarea");
     const choices = Object.fromEntries(items.map(item => [item.id, chosen(item)]));
     controls.forEach(c => c.disabled = true);
     $("status").textContent = "Sending...";
     try {
-      const response = await fetch("submit", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({choices})});
+      const response = await fetch("submit", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({choices, notes: Object.fromEntries(
+        talk().map(item => [item.id, notes[item.id] || ""]).filter(([, text]) => text.trim()))})});
       if (!response.ok) throw new Error(response.status);
       sent = true;
       $("next").hidden = true;

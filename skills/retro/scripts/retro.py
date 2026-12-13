@@ -37,6 +37,7 @@ CODEX_INTERNAL = ("subagent", "guardian_review", "memory_consolidation")
 REVIEW_PAGE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "review.html")
 # Codex loads AGENTS.local.md only when its global file says to.
 DISCUSS = "discuss"  # every item offers it: nothing is written, and the session asks in chat
+NOTE_CHARS = 4000  # a note typed on the page for an item picked as `discuss`
 POINTER = "If the repository root has AGENTS.local.md, read it before working."
 
 
@@ -841,13 +842,13 @@ def review_items(data, min_sessions):
     return items, held
 
 
-def serve_review(page, stem, timeout, open_browser):
+def serve_review(page, stem, timeout, open_browser):  # -> (choices, notes)
     """Show `page` on a one-off local server until the user submits; returns their choice per
     item. Approvals lead to file edits, so only this run's page may send them: the server
     listens on loopback, the URL holds a random token, and Host and Origin must be its own."""
     token = secrets.token_urlsafe(16)
     allowed = {i["id"]: i["choices"] for i in page["items"]}
-    chosen = {}
+    chosen, notes = {}, {}
     with open(REVIEW_PAGE, "rb") as f:
         html = f.read()
 
@@ -882,13 +883,17 @@ def serve_review(page, stem, timeout, open_browser):
             if got != (host, f"http://{host}", f"/{token}/submit"):
                 return self.reply(403)
             try:
-                sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["choices"]
-                valid = all(choice in allowed[i] for i, choice in sent.items())
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                sent, typed = body["choices"], body.get("notes") or {}
+                valid = all(choice in allowed[i] for i, choice in sent.items()) and all(
+                    sent.get(i) == DISCUSS and isinstance(text, str) and len(text) <= NOTE_CHARS
+                    for i, text in typed.items())
             except (ValueError, KeyError, TypeError, AttributeError):
                 valid = False
             if not valid:
                 return self.reply(400)
             chosen.update({i["id"]: sent.get(i["id"], i["default"]) for i in page["items"]})
+            notes.update({i: text.strip() for i, text in typed.items() if text.strip()})
             self.reply(200)
             # shutdown() waits for serve_forever to return, so it cannot run on this thread.
             threading.Thread(target=server.shutdown).start()
@@ -912,7 +917,7 @@ def serve_review(page, stem, timeout, open_browser):
     server.server_close()
     if not chosen:
         raise SystemExit(f"review: nothing submitted within {timeout}s, so nothing is accepted")
-    return chosen
+    return chosen, notes
 
 
 def cmd_review(args):
@@ -925,9 +930,11 @@ def cmd_review(args):
             os.remove(stale)
     items, held = review_items(data, args.min_sessions)
     page = {"title": data.get("title") or "retro", "items": items, "held": held}
-    choices = serve_review(page, stem, args.timeout, not args.no_open) if items else {}
+    choices, notes = serve_review(page, stem, args.timeout, not args.no_open) if items else ({}, {})
     result = {"choices": choices, "changes": {}, "held": [{"id": h["id"], "reason": h["reason"]} for h in held],
-              DISCUSS: [i["id"] for i in items if choices[i["id"]] == DISCUSS]}
+              DISCUSS: [i["id"] for i in items if choices[i["id"]] == DISCUSS],
+              # The user's own words, typed on the page: a question to answer or an instruction to follow.
+              "notes": notes}
     proposals = {p.get("id"): p for p in data.get("proposals") or []}
     entries = {e.get("id"): e for e in data.get("entries") or []}
     for i in items:

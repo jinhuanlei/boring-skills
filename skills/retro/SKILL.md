@@ -158,9 +158,11 @@ entries is dropped; step 8 reviews the entries as they are.
 
    Every card also offers "Talk it over in chat first". The ids picked that way are in
    `discuss`: nothing was written for them. After reporting, take them one at a time in
-   chat: say what the sessions show and your honest read of whether it will recur or was a
-   one-off, then ask whether to write it, reword it, or drop it. Write only on a clear
-   answer, with the edit the card showed or the wording agreed in chat.
+   chat. When `notes` holds one for the id, it is the user's own words typed on the page:
+   answer that question or follow that instruction first, as if they had said it in chat.
+   Otherwise say what the sessions show and your honest read of whether it will recur or
+   was a one-off, then ask whether to write it, reword it, or drop it. Write only what the
+   note or the chat clearly asks for.
 8. **Review learnings.** Run this last, also when no proposal passed. Take every
    `.learnings/` file in the manifest's `context` lists (`user` and each project), and
    skip the step when none of them holds an entry. Invoke the `auto-learnings` skill with

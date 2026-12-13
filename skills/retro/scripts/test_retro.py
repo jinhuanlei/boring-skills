@@ -397,9 +397,15 @@ def test_review_page_collects_only_the_users_choices(tmp):
 
     # Talk it over in chat: nothing is planned, and the id is reported for the session to ask.
     proc, url = start_review(path, env)
-    assert call(url + "submit", {"choices": {"p1": "discuss"}}, Origin=url.rsplit("/", 2)[0])[0] == 200
+    origin = url.rsplit("/", 2)[0]
+    asked = {"choices": {"p1": "discuss"}, "notes": {"p1": "  is this a one-off?  "}}
+    assert call(url + "submit", {"choices": {"p1": "accept"}, "notes": {"p1": "x"}}, Origin=origin)[0] == 400, \
+        "a note only goes with Talk it over"
+    assert call(url + "submit", {**asked, "notes": {"p1": "x" * 4001}}, Origin=origin)[0] == 400
+    assert call(url + "submit", asked, Origin=origin)[0] == 200
     result = json.loads(proc.communicate(timeout=10)[0])
     assert result["discuss"] == ["p1"] and result["changes"] == {}, result
+    assert result["notes"] == {"p1": "is this a one-off?"}, result
 
     late = subprocess.run([sys.executable, os.path.join(HERE, "retro.py"), "review", path, "--no-open", "--timeout", "1"],
                           env=env, capture_output=True, text=True)
