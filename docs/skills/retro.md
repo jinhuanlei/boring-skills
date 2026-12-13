@@ -183,12 +183,12 @@ Held edits are listed with the reason, so you can see what nearly made it. They 
 
 The findings open on a page in your browser instead of filling the chat. `retro.py review` serves it on `127.0.0.1`.
 
-- Each proposal shows the change as a diff, every file it goes to with its size before and after, and its quotes (the first one open, the rest folded).
-- Mark each one Accept or Reject (Reject is the default), or use Accept all, then Submit. Your session wakes up, applies only what you accepted, and reports what it wrote.
-- With more than three items, a wide window adds a list on the left: each item, its current choice, and a click to jump to it.
-- Tab moves between items and the arrow keys change a choice.
-- Proposals the gate held are listed with the reason and cannot be accepted.
-- The [learnings review](#learnings-review) uses the same page, with keep, rewrite, move, promote, on-demand and delete for each entry. The suggested one is tagged, and Use suggestions picks them all.
+- Each card reads top to bottom: what went wrong, the rule that would be written, the file it goes to, and the quotes behind it (folded, marked "You said" or "The agent said").
+- The buttons say what they do ("Add this rule" or "Don't add"). An unanswered card counts as no.
+- The bottom button shows what will happen ("Apply 1 change and finish" or "Finish, change nothing"). Your session then wakes up, applies only what you accepted, and reports what it wrote.
+- Proposals the gate held are folded below the cards, with the reason.
+- The [learnings review](#learnings-review) uses the same page. Only the rules that may need a change are open; the rest are folded. Each one is kept unless you pick reword, move, move into instructions, load only when needed, or delete.
+- With more than three open cards, a wide window adds a list on the left to jump between them.
 
 The page is one fixed file, [`assets/review.html`](../../skills/retro/assets/review.html), filled with data at run time. Its address holds a random token, the server takes a submit only from that page, and it stops after one submit, or after 24 hours with nothing accepted. The page itself never edits files.
 

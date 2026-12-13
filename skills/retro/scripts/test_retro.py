@@ -281,7 +281,7 @@ def test_review_page_collects_only_the_users_choices(tmp):
     env = {**os.environ, "HOME": tmp, "CLAUDE_CONFIG_DIR": cfg}
     evidence = [{"session": s, "quote": said_it} for s in ("a", "b")]
     p = {"kind": "rewrite", "scope": "user", "target": claude_md, "old": "- run tests with make",
-         "text": "- run tests with `make test`", "evidence": evidence}
+         "text": "- run tests with `make test`", "why": "Tests ran the wrong way twice.", "evidence": evidence}
     path = os.path.join(tmp, "proposals.json")
     json.dump({"proposals": [{**p, "id": "p1"}, {**p, "id": "stale", "old": "- never written"},
                              {**p, "id": "thin", "evidence": evidence[:1]}]}, open(path, "w"))
@@ -294,6 +294,7 @@ def test_review_page_collects_only_the_users_choices(tmp):
     assert [i["id"] for i in data["items"]] == ["p1"] and [h["id"] for h in data["held"]] == ["stale", "thin"], data
     [item_shown] = data["items"]
     assert item_shown["default"] == "reject" and item_shown["quotes"][0]["quote"] == said_it
+    assert item_shown["why"] == p["why"] and item_shown["quotes"][0]["who"] == "user"
     assert [c["old"] for c in item_shown["changes"]] == ["- run tests with make"]
 
     accept = {"choices": {"p1": "accept"}}
@@ -319,6 +320,12 @@ def test_review_page_collects_only_the_users_choices(tmp):
     proc, url = start_review(entries, env)
     assert call(url + "submit", {"choices": {"L1": "delete"}}, Origin=url.rsplit("/", 2)[0])[0] == 200
     assert json.loads(proc.communicate(timeout=10)[0])["choices"] == {"L1": "delete"}
+
+    mute = os.path.join(tmp, "mute.json")
+    json.dump({"proposals": [{**p, "id": "p1", "why": " "}]}, open(mute, "w"))
+    refused = subprocess.run([sys.executable, os.path.join(HERE, "retro.py"), "review", mute, "--no-open"],
+                             env=env, capture_output=True, text=True, timeout=30)
+    assert refused.returncode != 0 and "need `why`" in refused.stderr, refused.stderr
 
     late = subprocess.run([sys.executable, os.path.join(HERE, "retro.py"), "review", path, "--no-open", "--timeout", "1"],
                           env=env, capture_output=True, text=True)

@@ -109,10 +109,13 @@ entries is dropped; step 8 reviews the entries as they are.
      already writes.
    - `old`: for `rewrite` and `remove`, the line or lines being replaced, copied exactly
      from the file.
+   - `why`: one sentence on what went wrong, from the findings' `mistake`. It heads the card
+     the user decides on, so write it for someone who remembers none of those sessions:
+     their language, everyday words, "you" and "the agent", no ids or class names.
    - `evidence`: every supporting `{session, quote, class}` from the findings, unedited.
    Rank by how many sessions each cluster spans.
 5. **Gate.** Write `{"proposals": [{"id", "kind", "scope", "target", "project", "skill",
-   "old", "text", "evidence"}]}` to `<manifest out>/proposals.json` and run
+   "old", "text", "why", "evidence"}]}` to `<manifest out>/proposals.json` and run
    `retro.py gate <that file> --min-sessions 2`. The script rejects a quote it cannot find,
    evidence for a `project` proposal from another project's session, evidence for a
    `skill` proposal from a session that never used the skill, and any target outside its
@@ -121,9 +124,9 @@ entries is dropped; step 8 reviews the entries as they are.
    script's reason and leave it out of the review. Done when every proposal shown to the
    user has `"pass": true`.
 6. **Review.** Run `retro.py review <manifest out>/proposals.json --min-sessions 2`. It
-   gates the proposals again, opens a page in the user's browser showing each passing one
-   (files, diff, sizes, quotes) and each held one, and exits when the user submits. Wait
-   for that exit:
+   gates the proposals again and opens a page in the user's browser: one card per passing
+   proposal (what went wrong, the rule, the file, the quotes), with the held ones folded
+   below. It exits when the user submits. Wait for that exit:
    - **Claude Code:** start it with `run_in_background` and end your turn. You are
      re-invoked when it exits.
    - **Codex:** the sandbox blocks the local port, so ask for approval to run it outside
@@ -157,11 +160,16 @@ entries is dropped; step 8 reviews the entries as they are.
    one entry per learning:
 
    ```json
-   {"id": "L1", "heading": "global store", "text": "<the rule in full>\n\nSuggested: <action, new wording, destination>",
-    "badges": ["<verdict>"], "warnings": ["<evidence, or that the target is committed>"],
+   {"id": "L1", "heading": "Saved for every project", "text": "<the rule in full>",
+    "why": "<what the check found, with the new wording or destination you suggest>",
+    "warnings": ["<that the target is committed to git, when it is>"],
     "choices": ["keep", "rewrite", "move", "promote", "on-demand", "delete"],
     "default": "keep", "suggest": "<one of the choices>"}
    ```
+
+   `why` follows the same plain-words rule as a proposal's. An entry whose `suggest` is
+   `keep` is folded away on the page, so suggest something else whenever the check found a
+   problem.
 
    Run `retro.py review` on that file and wait as in step 6, then apply each entry in its
    `choices` output as the auto-learnings review says, without asking again. When a pick

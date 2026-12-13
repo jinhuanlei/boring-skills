@@ -643,8 +643,9 @@ def run_gate(proposals, min_sessions):
                 rejected.append({"session": sid, "quote": quote, "why": "quote not in session"})
             else:
                 verified.add(fam[sid])
-                quotes.append({"session": sid, "date": (loaded[sid][1]["first"] or "")[:10], "quote": quote,
-                               "class": ev.get("class")})
+                said = {role for role, t in loaded[sid][0] if quote in re.sub(r"\s+", " ", t)}
+                who = next((r for r in ("user", "assistant", "tool_result") if r in said), None)
+                quotes.append({"date": (loaded[sid][1]["first"] or "")[:10], "quote": quote, "who": who})
                 if ev.get("class") == "harmful":
                     harmful.add(fam[sid])
         need = min_sessions
@@ -706,50 +707,51 @@ def planned_changes(p, project):
     if kind != "remove" and any(os.path.basename(f) == "AGENTS.local.md" for f in files):
         pointer = codex_global(codex_dir())
         if "AGENTS.local.md" not in read_text(pointer):
-            changes.append({"file": pointer, "old": "", "new": POINTER})
+            changes.append({"file": pointer, "old": "", "new": POINTER, "note": "Also added, so Codex reads that file"})
     return changes, None
 
 
 def described(change, p, project):
-    """`change` as the page shows it: the flags to weigh and the file's size before and after."""
-    path, old, new = change["file"], change["old"], change["new"]
-    exists = os.path.isfile(path)
-    size = os.path.getsize(path) if exists else 0
-    after = size + len(new.encode()) - len(old.encode()) + (1 if not old else 0 if new else -1)
-    flags = [] if exists else ["creates this file"]
+    """`change` as the page shows it, with anything to weigh about the file it goes to."""
+    path = change["file"]
+    flags = [] if os.path.isfile(path) else ["new file"]
     if p.get("scope") == "project" and project and inside(path, project):
         if not read_config().get("localMode", True):
-            flags.append("shared with the repository")
+            flags.append("committed, so others will see it")
         elif not ignored(path):
-            flags.append("not git-ignored")
-    return {"file": shown(path), "old": old, "new": new, "flags": flags, "size": f"{size} → {max(after, 0)} bytes"}
+            flags.append("git does not ignore it yet; it will be kept out of commits")
+    return {**change, "file": shown(path), "flags": flags}
 
 
 def review_items(data, min_sessions):
     """(items the user decides on, proposals held back with the reason). `proposals` go through
     the gate; `entries` are saved learnings the user approved before, shown as given."""
     proposals, items, held = data.get("proposals") or [], [], []
+    silent = [p.get("id") for p in proposals if not str(p.get("why") or "").strip()]
+    if silent:
+        raise SystemExit(f"review: {silent} need `why`, one plain sentence on what went wrong")
     for p, r in zip(proposals, run_gate(proposals, min_sessions) if proposals else []):
         project = p.get("project") and git_root(os.path.expanduser(p["project"]))
-        changes, why = planned_changes(p, project) if r["pass"] else (None, r["reason"])
-        where = {"user": "all projects", "project": os.path.basename(project or "") or "project",
-                 "skill": f"skill {p.get('skill')}"}.get(p.get("scope"), p.get("scope"))
-        heading = f"{str(p.get('kind')).capitalize()} · {where}"
-        if why:
-            held.append({"id": p.get("id"), "heading": heading, "text": p.get("text") or "", "reason": why})
+        changes, blocked = planned_changes(p, project) if r["pass"] else (None, r["reason"])
+        heading = {"user": "For every project", "project": f"For {os.path.basename(project or '')} only",
+                   "skill": f"For the {p.get('skill')} skill"}.get(p.get("scope"), str(p.get("scope")))
+        if blocked:
+            held.append({"id": p.get("id"), "heading": heading, "why": p["why"],
+                         "text": p.get("text") or p.get("old") or "", "reason": blocked})
             continue
         warning = p.get("scope") == "skill" and skills(project)[p["skill"]].get("warning")
+        seen = len(r["verified_sessions"])
         items.append({
-            "id": p.get("id"), "heading": heading,
-            "badges": ["single session" if min_sessions == 1 else f"{len(r['verified_sessions'])} sessions"],
+            "id": p.get("id"), "heading": heading, "why": p["why"],
+            "badges": ["seen in 1 session" if seen == 1 else f"seen in {seen} sessions"],
             "warnings": [warning] if warning else [],
             "changes": [described(c, p, project) for c in changes], "quotes": r["quotes"],
             "choices": ["accept", "reject"], "default": "reject", "suggest": "accept"})
     for e in data.get("entries") or []:
         if not (isinstance(e.get("choices"), list) and e.get("default") in e["choices"]):
             raise SystemExit(f"review: entry {e.get('id')!r} needs `choices` and a `default` among them")
-        items.append({k: e.get(k) for k in ("id", "heading", "badges", "warnings", "text", "choices", "default",
-                                            "suggest")})
+        items.append({k: e.get(k) for k in ("id", "heading", "why", "badges", "warnings", "text", "choices",
+                                            "default", "suggest")})
     ids = [i["id"] for i in items]
     if not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
         raise SystemExit(f"review: every item needs its own `id`, got {ids}")
