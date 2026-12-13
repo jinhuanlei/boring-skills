@@ -152,6 +152,8 @@ Setup loads both learnings files into context automatically:
 | opencode | `scripts/opencode-plugin.js` plugin, linked into `~/.config/opencode/plugins/`; re-reads the files on every turn |
 | Other | Managed text block in the agent's config file |
 
+Every hook command and the plugin link use the skill's own folder as an absolute path, wherever your agent installed it, so a Codex-only or opencode-only install works without a `~/.claude` folder.
+
 ### Size limit
 
 Each hook's output has a limit of 10,000. Past it, the host saves the full text to a file and shows only a short preview, so the session misses most entries. Measured on Claude Code 2.1.332: 10,000 arrives in full, 10,001 becomes a 2,000-character preview.

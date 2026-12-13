@@ -2,6 +2,8 @@
 
 Read this when the user asks to set up learnings, or when a capture finds that `~/.learnings/` does not exist.
 
+`<skill dir>` is the auto-learnings base directory (the folder with `SKILL.md`), written as an absolute path, so every hook below works whichever agent installed the skill and whether or not it runs a login shell.
+
 ## Steps
 
 1. **Create the global store.** Write `~/.learnings/global.md` with the skeleton from "Storage format" in `SKILL.md`, using the title `# Learnings: Global`.
@@ -27,20 +29,20 @@ Read this when the user asks to set up learnings, or when a capture finds that `
    {
      "matcher": "startup|resume|clear|compact",
      "hooks": [
-       { "type": "command", "command": "/bin/sh ~/.claude/skills/auto-learnings/scripts/recall.sh --scope global" },
-       { "type": "command", "command": "/bin/sh ~/.claude/skills/auto-learnings/scripts/recall.sh --scope project" }
+       { "type": "command", "command": "/bin/sh <skill dir>/scripts/recall.sh --scope global" },
+       { "type": "command", "command": "/bin/sh <skill dir>/scripts/recall.sh --scope project" }
      ]
    }
    ```
 
-   **Codex.** Add this entry to the `hooks.SessionStart` array in `$CODEX_HOME/hooks.json`. Replace `<HOME>` with the expanded home directory, because Codex may not run a login shell.
+   **Codex.** Add this entry to the `hooks.SessionStart` array in `$CODEX_HOME/hooks.json`.
 
    ```json
    {
      "matcher": "startup|resume|clear|compact",
      "hooks": [
-       { "type": "command", "command": "/bin/sh <HOME>/.claude/skills/auto-learnings/scripts/recall.sh --scope global SessionStart", "timeout": 5 },
-       { "type": "command", "command": "/bin/sh <HOME>/.claude/skills/auto-learnings/scripts/recall.sh --scope project SessionStart", "timeout": 5 }
+       { "type": "command", "command": "/bin/sh <skill dir>/scripts/recall.sh --scope global SessionStart", "timeout": 5 },
+       { "type": "command", "command": "/bin/sh <skill dir>/scripts/recall.sh --scope project SessionStart", "timeout": 5 }
      ]
    }
    ```
@@ -53,7 +55,7 @@ Read this when the user asks to set up learnings, or when a capture finds that `
 
    ```sh
    mkdir -p ~/.config/opencode/plugins
-   ln -s ~/.claude/skills/auto-learnings/scripts/opencode-plugin.js ~/.config/opencode/plugins/auto-learnings.js
+   ln -s <skill dir>/scripts/opencode-plugin.js ~/.config/opencode/plugins/auto-learnings.js
    ```
 
    **Other agents.** Insert the global managed block (below) into the agent's config file. Place it with judgment, for example after an existing "Memory" or "Context" section. Do not append it blindly to the end: the file has its own structure.
@@ -82,7 +84,7 @@ Read this when the user asks to set up learnings, or when a capture finds that `
    claude -p "Is a section titled 'Persistent Learnings (auto-memory)' in your context? Reply YES or NO."
    ```
 
-   Run it in a folder where a store exists. Don't add `--bare`: it skips hooks. YES means the hook is wired and runs. It doesn't show whether the output fits under the limit, because the title survives truncation. For that, run `sh ~/.claude/skills/auto-learnings/scripts/check-size.sh`. For Codex, remind the user to trust the new hooks with `/hooks` instead.
+   Run it in a folder where a store exists. Don't add `--bare`: it skips hooks. YES means the hook is wired and runs. It doesn't show whether the output fits under the limit, because the title survives truncation. For that, run `sh <skill dir>/scripts/check-size.sh`. For Codex, remind the user to trust the new hooks with `/hooks` instead.
 
 ## Project recall wiring (agents without a hook)
 

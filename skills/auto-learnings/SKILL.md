@@ -12,6 +12,8 @@ description: >
 
 # auto-learnings
 
+`<skill dir>` below is this skill's base directory, the folder that holds this `SKILL.md`, as an absolute path. Run the scripts from there: the install folder differs by agent.
+
 Two stores: `~/.learnings/global.md` (everywhere) and `.learnings/project.md` in the project folder. The project folder is the git root, or the nearest folder below it that already has a `.learnings/project.md`. The scripts resolve it, so you can run them from any subfolder. A recall hook or managed block loads both stores at session start.
 
 ## When to act
@@ -125,7 +127,7 @@ If `AskUserQuestion` is unavailable, ask the same question in plain text and end
 ### Step 5: Write
 
 ```sh
-sh ~/.claude/skills/auto-learnings/scripts/log-learning.sh \
+sh <skill dir>/scripts/log-learning.sh \
   --scope   <global|project> \
   --section <corrections|preferences|facts|insights> \
   --agent   <tag> \

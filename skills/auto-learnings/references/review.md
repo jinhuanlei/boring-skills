@@ -7,7 +7,7 @@ Read this when the user asks to review their learnings. Review is maintenance: i
 1. **Measure.** From the project folder, run:
 
    ```sh
-   sh ~/.claude/skills/auto-learnings/scripts/check-size.sh
+   sh <skill dir>/scripts/check-size.sh
    ```
 
    It prints each store's recall output size, header included: characters for Claude Code, bytes for Codex. Both hosts allow 10,000 per hook, then show only a short preview. Chinese, Japanese and Korean text uses about 3 bytes per character, so Codex reaches its limit at roughly 3,300 of those characters. Lead the report with any `Warning:` or `Note:` line.
