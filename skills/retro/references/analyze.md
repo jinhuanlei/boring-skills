@@ -11,7 +11,9 @@ Inputs:
 
 Read the memory files first, then the whole trace, in chunks if one read cannot hold it. The trace is distilled: `## USER` and
 `## ASSISTANT` blocks are verbatim, `- tool:` lines are one-line summaries of tool calls, and
-`->` lines are truncated tool output.
+`->` lines are truncated tool output. `-> ⟦retro: failed⟧` marks a call that failed (an error
+or a non-zero exit). When the middle of a long trace is elided, its failed calls are kept,
+each with the call before it and the attempt after it.
 
 ## What to find
 
@@ -25,7 +27,15 @@ Each finding has one `class`:
   only class that argues for removing a line.
 
 The strongest signals are user corrections ("no", "wrong", "I said"), instructions the user
-had to repeat, reverted work, and the same failure looping. Report a finding only when it
+had to repeat, reverted work, and the same failure looping.
+
+Go through every failed call too. Pair it with what the agent did next: a later call that
+reached the same goal is the **workaround**. A failure is a `gap` when the agent could have
+known better up front: a command, flag, path, or tool that does not exist or does not work
+here, a blocked action, a step that needs another one first. Its `rule` names the
+workaround ("for X, use Y"), and its `quote` comes from the failed output. A failure that
+fixed itself on retry, or one that only a typo or this task's own state caused, makes no
+finding. Report a finding only when it
 would recur in future sessions: a convention, a preference, an environment fact, a trap.
 Task-specific facts of this one session, problems caused by tools outside the project, and
 advice any capable model already follows make no finding. An empty `findings` list is a

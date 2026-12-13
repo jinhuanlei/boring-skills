@@ -34,6 +34,34 @@ def test_parses_turns_and_drops_injected_text(tmp):
     assert meta["cwd"] == "/repo" and not meta["self"]
 
 
+def test_marks_failed_tool_calls(tmp):
+    path = write_session(tmp, "s3", [
+        line("assistant", [{"type": "tool_use", "name": "Bash", "input": {"command": "rm -rf build"}}]),
+        line("user", [{"type": "tool_result", "content": "Permission denied: rm -rf is blocked", "is_error": True}]),
+        line("assistant", [{"type": "tool_use", "name": "Bash", "input": {"command": "make clean"}}]),
+        line("user", [{"type": "tool_result", "content": "cleaned"}]),
+    ])
+    events, meta = retro.read_session(path)
+    assert [role for role, _ in events] == ["tool_use", "tool_error", "tool_use", "tool_result"], events
+    meta["agent"] = "claude"
+    trace = retro.distill(events, "s3", meta)
+    assert "-> ⟦retro: failed⟧ Permission denied: rm -rf is blocked" in trace and "  -> cleaned" in trace
+
+    for out, failed in (('{"output": "no such file", "metadata": {"exit_code": 1}}', True),
+                        ('{"output": "ok", "metadata": {"exit_code": 0}}', False),
+                        ("Exit code: 2\nWall time: 0.1 seconds\nOutput:\nboom", True),
+                        ("Process exited with code 0", False), ("Exit code: 0\nok", False), ("plain text", False)):
+        assert retro.codex_failed(out) is failed, out
+
+    # A long trace keeps its failures from the elided middle, with the next attempt.
+    filler = [("user", "x" * 3000)] * 40
+    events = [*filler, ("tool_use", "Bash pnpm i"), ("tool_error", "pnpm: command not found"),
+              ("tool_use", "Bash npm i"), ("tool_result", "added 3 packages"), *filler]
+    trace = retro.distill(events, "s4", meta)
+    assert len(trace) < retro.TRACE_CHARS * 1.3 and "middle elided" in trace
+    assert "- tool: Bash pnpm i\n  -> ⟦retro: failed⟧ pnpm: command not found\n- tool: Bash npm i\n  -> added 3" in trace
+
+
 def test_flags_sessions_that_loaded_the_skill(tmp):
     path = write_session(tmp, "s2", [
         line("user", "keep the migration step first"),
@@ -559,6 +587,7 @@ if __name__ == "__main__":
         os.makedirs(sessions)
         test_parses_turns_and_drops_injected_text(tmp)
         test_flags_sessions_that_loaded_the_skill(tmp)
+        test_marks_failed_tool_calls(tmp)
         test_gate_counts_only_verified_quotes(tmp, sessions)
     with tempfile.TemporaryDirectory() as tmp:
         test_routes_sessions_by_their_own_repository(tmp)

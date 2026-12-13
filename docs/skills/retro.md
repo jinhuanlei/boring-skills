@@ -1,6 +1,6 @@
 # retro
 
-A retrospective over your Claude Code and Codex sessions. It reads what actually happened (corrections you made, rules the agent ignored, mistakes no rule covers) and proposes a few small edits to your memory files. Every proposed edit carries verbatim quotes from real sessions, and a script checks those quotes against the raw transcripts before you see anything. Nothing is written until you accept it.
+A retrospective over your Claude Code and Codex sessions. It reads what actually happened (corrections you made, rules the agent ignored, mistakes no rule covers, tool calls that failed before the agent found what worked) and proposes a few small edits to your memory files. Every proposed edit carries verbatim quotes from real sessions, and a script checks those quotes against the raw transcripts before you see anything. Nothing is written until you accept it.
 
 Inspired by [backpass](https://github.com/kunchenguid/backpass), reduced to the core loop: reads Claude Code and Codex sessions, no API keys, no extra CLI, and only skills you own are ever edited.
 
@@ -153,9 +153,10 @@ So to exclude everything in `~/.claude/skills` except your own skills, write `~/
 sessions on disk (~/.claude/projects, ~/.codex/sessions)
     │
     ▼  retro.py prepare        find sessions, group by repository, collapse fork/resume/compact
-    │                          copies, distill each to user + assistant text (no model)
-    ▼  cheap subagent × N      one per session: what helped, what was ignored, what was missing,
-    │                          each finding with one verbatim quote
+    │                          copies, distill each to user + assistant text and tool calls,
+    │                          marking each failed call (no model)
+    ▼  cheap subagent × N      one per session: what was ignored, what was missing, which failed
+    │                          call had a workaround, each finding with one verbatim quote
     ▼  main agent              merge findings across sessions, draft at most 5 edits
     │
     ▼  retro.py gate           find every quote in the raw session, count distinct sessions,
@@ -176,6 +177,12 @@ The model judges; the script counts. The gate refuses an edit when:
 - the evidence for a project lesson comes from another project.
 
 Held edits are listed with the reason, so you can see what nearly made it. They may pass in a later run.
+
+### Failed tool calls
+
+The distilled trace marks every tool call that failed: an error result in Claude Code, a non-zero exit in Codex. Each failure keeps more of its output than other calls do. The grader pairs each failure with what the agent did next. When a later call reached the same goal and the agent could have known up front (a command, flag or path that does not work here, an action your setup blocks), the finding is a rule naming what worked: "for X, use Y". A failure that a retry fixed, or one caused by a typo, is not a finding. Like every other lesson, it needs two sessions before it is offered.
+
+A long session is cut to its start and end. Failed calls from the cut middle are kept, each with the call that failed and the attempt after it.
 
 ---
 

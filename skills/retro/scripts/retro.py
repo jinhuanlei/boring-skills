@@ -24,6 +24,7 @@ MIN_QUOTE_CHARS = 12
 MESSAGE_CHARS = 4000
 TOOL_INPUT_CHARS = 160
 TOOL_OUTPUT_CHARS = 200
+FAILED_OUTPUT_CHARS = 600  # a failure is the evidence, so more of it is kept
 TRACE_CHARS = 80000
 TMP_PREFIXES = ("/tmp/", "/private/tmp/", "/private/var/folders/", "/var/folders/",
                 os.path.expanduser("~/Library/Application Support/Claude/scratch-workspaces/"))
@@ -118,7 +119,8 @@ def read_session(path):
                     for x in content:
                         if isinstance(x, dict) and x.get("type") == "tool_result":
                             out = x.get("content")
-                            events.append(("tool_result", block_text(out) if isinstance(out, list) else str(out or "")))
+                            events.append(("tool_error" if x.get("is_error") else "tool_result",
+                                           block_text(out) if isinstance(out, list) else str(out or "")))
                     continue
                 text = block_text(content)
                 if SENTINEL in text:
@@ -147,6 +149,18 @@ def read_session(path):
 
 def dicts(value):
     return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
+def codex_failed(out):
+    """True when a Codex tool output reports a non-zero exit: older rollouts wrap the output
+    as JSON with `metadata.exit_code`, newer ones start with an exit-code line."""
+    text = str(out or "")
+    try:
+        data = json.loads(text)
+        code = data.get("metadata", {}).get("exit_code") if isinstance(data, dict) else None
+        return isinstance(code, int) and code != 0
+    except ValueError:
+        return bool(re.match(r"\s*(Exit code:|Process exited with code) *[1-9]", text))
 
 
 def read_codex_session(path):
@@ -214,7 +228,7 @@ def read_codex_session(path):
                 out = p.get("output")
                 if isinstance(out, list):
                     out = "\n".join(x.get("text", "") for x in dicts(out))
-                events.append(("tool_result", str(out or "")))
+                events.append(("tool_error" if codex_failed(out) else "tool_result", str(out or "")))
     return events, meta
 
 
@@ -234,12 +248,37 @@ def distill(events, sid, meta):
             lines.append(f"## ASSISTANT\n{text[:MESSAGE_CHARS]}" + (" ⟦retro: truncated⟧" if len(text) > MESSAGE_CHARS else ""))
         elif role == "tool_use":
             lines.append(f"- tool: {flat(text, TOOL_INPUT_CHARS)}")
+        elif role == "tool_error":
+            lines.append(f"  -> ⟦retro: failed⟧ {flat(text, FAILED_OUTPUT_CHARS)}")
         else:
             lines.append(f"  -> {flat(text, TOOL_OUTPUT_CHARS)}")
     trace = "\n".join(lines)
     if len(trace) > TRACE_CHARS:
         half = TRACE_CHARS // 2
-        trace = trace[:half] + f"\n\n⟦retro: middle elided, ~{len(trace) - TRACE_CHARS} chars⟧\n\n" + trace[-half:]
+        head, tail = trace[:half], trace[-half:]
+        # Failed calls are evidence: keep each one from the elided middle, with the call that
+        # failed and the next call and its result, while they fit in a quarter of the budget.
+        starts = [0]
+        for line in lines:
+            starts.append(starts[-1] + len(line) + 1)
+        # Lines wholly inside the elided middle: they start after the head and end before the tail.
+        first = next(j for j, at in enumerate(starts) if at >= half)
+        last = next(j for j in range(first, len(lines)) if starts[j + 1] - 1 > len(trace) - half)
+        kept, size = [], 0
+        for i in range(first, last):
+            if lines[i].startswith("  -> ⟦retro: failed⟧"):
+                for j in range(max(i - 1, first, kept[-1] + 1 if kept else first), min(i + 3, last)):
+                    size += len(lines[j]) + 1
+                    if size > TRACE_CHARS // 4:
+                        break
+                    kept.append(j)
+        gap = f"⟦retro: middle elided, ~{len(trace) - TRACE_CHARS} chars⟧"
+        middle = [gap]
+        for k, j in enumerate(kept):
+            if k and j != kept[k - 1] + 1:
+                middle.append("⟦retro: elided⟧")
+            middle.append(lines[j])
+        trace = head + "\n\n" + "\n".join(middle + ([gap] if kept else [])) + "\n\n" + tail
     return trace
 
 
@@ -643,7 +682,8 @@ def run_gate(proposals, min_sessions):
                 rejected.append({"session": sid, "quote": quote, "why": "quote not in session"})
             else:
                 verified.add(fam[sid])
-                said = {role for role, t in loaded[sid][0] if quote in re.sub(r"\s+", " ", t)}
+                said = {"tool_result" if role == "tool_error" else role
+                        for role, t in loaded[sid][0] if quote in re.sub(r"\s+", " ", t)}
                 who = next((r for r in ("user", "assistant", "tool_result") if r in said), None)
                 quotes.append({"date": (loaded[sid][1]["first"] or "")[:10], "quote": quote, "who": who})
                 if ev.get("class") == "harmful":
