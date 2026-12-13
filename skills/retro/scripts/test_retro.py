@@ -223,6 +223,105 @@ def test_user_lessons_reach_every_installed_agent(tmp):
         pass
 
 
+def item(payload, kind="response_item"):
+    return json.dumps({"type": kind, "timestamp": "2026-12-01T00:00:00Z", "payload": payload})
+
+
+def message(role, text):
+    return item({"type": "message", "role": role,
+                 "content": [{"type": "output_text" if role == "assistant" else "input_text", "text": text}]})
+
+
+def said(text, paginated=False):
+    """A real user turn: the raw message Codex sends the model, and the event saying who typed it."""
+    event = ({"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": text}]}}
+             if paginated else {"type": "user_message", "message": text})
+    return [message("user", text), item(event, "event_msg")]
+
+
+def test_reads_codex_sessions(tmp):
+    tmp = os.path.realpath(tmp)  # macOS temp dirs are symlinks; `shown` compares with HOME
+    cfg, codex = os.path.join(tmp, "claude"), os.path.join(tmp, "codex")
+    repo = os.path.realpath(os.path.join(tmp, "repo"))
+    store, days = os.path.join(cfg, "projects", "-x"), os.path.join(codex, "sessions", "2026", "12", "01")
+    archive = os.path.join(codex, "archived_sessions")
+    for d in (store, days, archive):
+        os.makedirs(d)
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    os.environ.update(HOME=tmp, CLAUDE_CONFIG_DIR=cfg, CODEX_HOME=codex)
+    retro.TMP_PREFIXES = ()
+    for f in (os.path.join(cfg, "CLAUDE.md"), os.path.join(codex, "AGENTS.md"),
+              os.path.join(repo, "CLAUDE.md"), os.path.join(repo, "AGENTS.md")):
+        open(f, "w").write("- rule\n")
+
+    def rollout(thread, lines, folder=days, **extra):
+        meta = item({"id": thread, "cwd": repo, "source": "cli", **extra}, "session_meta")
+        return write_session(folder, f"rollout-2026-12-01T00-00-00-{thread}", [meta, *lines])
+
+    injected = message("user", "# AGENTS.md instructions for repo\n<INSTRUCTIONS>\nalways indent with tabs\n</INSTRUCTIONS>")
+    legacy = rollout("t1", [
+        injected,
+        *said("## Active file: a.py\n## My request for Codex:\nrun the migration before tests"),
+        message("assistant", "Running it now."),
+        item({"type": "function_call", "name": "exec_command", "arguments": '{"cmd": "make"}'}),
+        item({"type": "function_call_output", "output": [{"type": "input_text", "text": "migration missing"}]}),
+        message("user", "<skill>\n<name>mine</name>\n<path>/x</path>\nbody\n</skill>"),
+        "not json", item({"type": "message", "role": "user", "content": ["junk"]}),
+        *said("and pin the node version")])
+    events, meta = retro.read_codex_session(legacy)
+    assert events == [("user", "run the migration before tests"), ("assistant", "Running it now."),
+                      ("tool_use", 'exec_command {"cmd": "make"}'), ("tool_result", "migration missing"),
+                      ("user", "and pin the node version")], events
+    assert meta["cwd"] == repo and meta["skills"] == {"mine"} and not meta["self"] and not meta["internal"]
+
+    rollout("t2", [*said("you skipped the migration before tests", True), *said("again, run it first", True)])
+    rollout("t3", [*said("run the migration before tests"), *said("fork turn")], forked_from_id="t1")
+    rollout("t4", [*said("subagent prompt one"), *said("subagent prompt two")],
+            source={"subagent": {"thread_spawn": {"parent_thread_id": "t1"}}})
+    rollout("t5", [*said("an archived turn"), *said("another archived turn")], folder=archive)
+    rollout("t6", [*said("always pin the node version"), *said("thanks"),
+                   message("user", f"<skill>\n<name>retro</name>\n{retro.SENTINEL}\n</skill>"),
+                   message("assistant", "quoted after the retro started")])
+    open(os.path.join(days, "rollout-2026-12-01T00-00-00-t7.jsonl.zst"), "w").write("x")
+    talk = lambda words: [line("user", words, cwd=repo), line("user", words + " again", cwd=repo)]
+    write_session(store, "c1", talk("claude also forgot the migration before tests"))
+
+    def prepare(source):
+        m = run(["prepare", "--root", repo, "--source", source, "--out", os.path.join(tmp, source)])
+        return m, {s["session"].rsplit("-", 1)[-1]: s for s in m["sessions"]}
+
+    m, by = prepare("all")
+    assert len(by) == 5 and "c1" in by and "t4" not in by and ("t1" in by) != ("t3" in by), by.keys()
+    assert m["skipped"] == {"compressed Codex session, not read": 1, "Codex subagent or internal session": 1,
+                            "fork/resume/compact copy": 1}, m["skipped"]
+    loaded = lambda sid: {f.replace("~/", "") for f in by[sid]["memory_files"]}
+    assert loaded("t2") == {"codex/AGENTS.md", "repo/AGENTS.md"}, loaded("t2")
+    assert by["t2"]["source"] == "codex" and by["c1"]["source"] == "claude"
+    assert not any("codex" in f for f in loaded("c1"))
+    assert set(prepare("claude")[1]) == {"c1"} and "c1" not in prepare("codex")[1]
+
+    ids = {s["session"].rsplit("-", 1)[-1]: s["session"] for s in m["sessions"]}
+    ids.update(t1="rollout-2026-12-01T00-00-00-t1", t4="rollout-2026-12-01T00-00-00-t4")
+    target = os.path.join(codex, "AGENTS.md")
+    add = lambda pid, *ev: {"id": pid, "kind": "add", "scope": "user", "target": target,
+                            "evidence": [{"session": s, "quote": q} for s, q in ev]}
+    pfile = os.path.join(tmp, "codex.json")
+    json.dump({"proposals": [
+        add("both", ("c1", "forgot the migration before tests"), (ids["t2"], "skipped the migration before tests")),
+        add("injected", (ids["t1"], "always indent with tabs")),
+        add("sub", (ids["t4"], "subagent prompt one")),
+        add("now", ("current", "always pin the node version")),
+        add("after", ("current", "quoted after the retro started")),
+    ]}, open(pfile, "w"))
+    os.environ["CODEX_THREAD_ID"] = "t6"
+    res = {r["id"]: r for r in run(["gate", pfile, "--min-sessions", "1"])["results"]}
+    assert res["both"]["pass"] and len(res["both"]["verified_sessions"]) == 2, res["both"]
+    assert res["now"]["pass"] and not res["after"]["pass"], res
+    assert not res["injected"]["pass"], "injected AGENTS.md text is not something the user said"
+    assert res["sub"]["rejected"][0]["why"] == "session not found", res["sub"]
+    del os.environ["CODEX_HOME"], os.environ["CODEX_THREAD_ID"]
+
+
 def test_edits_only_skills_the_user_owns(tmp):
     cfg = os.path.join(tmp, "cfg3")
     store, skill_dir = os.path.join(cfg, "projects", "-x"), os.path.join(cfg, "skills")
@@ -306,7 +405,8 @@ def test_edits_only_skills_the_user_owns(tmp):
 
 
 if __name__ == "__main__":
-    os.environ.pop("CODEX_HOME", None)
+    for name in ("CODEX_HOME", "CODEX_THREAD_ID"):
+        os.environ.pop(name, None)
     with tempfile.TemporaryDirectory() as tmp:
         sessions = os.path.join(tmp, "cfg", "projects", "-repo")
         os.makedirs(sessions)
@@ -317,6 +417,8 @@ if __name__ == "__main__":
         test_routes_sessions_by_their_own_repository(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_user_lessons_reach_every_installed_agent(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_reads_codex_sessions(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_edits_only_skills_the_user_owns(tmp)
     print("ok")

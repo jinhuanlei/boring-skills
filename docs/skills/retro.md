@@ -1,8 +1,8 @@
 # retro
 
-A retrospective over your Claude Code sessions. It reads what actually happened (corrections you made, rules the agent ignored, mistakes no rule covers) and proposes a few small edits to your memory files. Every proposed edit carries verbatim quotes from real sessions, and a script checks those quotes against the raw transcripts before you see anything. Nothing is written until you accept it.
+A retrospective over your Claude Code and Codex sessions. It reads what actually happened (corrections you made, rules the agent ignored, mistakes no rule covers) and proposes a few small edits to your memory files. Every proposed edit carries verbatim quotes from real sessions, and a script checks those quotes against the raw transcripts before you see anything. Nothing is written until you accept it.
 
-Inspired by [backpass](https://github.com/kunchenguid/backpass), reduced to the core loop: reads Claude Code sessions only, no API keys, no extra CLI, and only skills you own are ever edited.
+Inspired by [backpass](https://github.com/kunchenguid/backpass), reduced to the core loop: reads Claude Code and Codex sessions, no API keys, no extra CLI, and only skills you own are ever edited.
 
 ---
 
@@ -12,7 +12,7 @@ Inspired by [backpass](https://github.com/kunchenguid/backpass), reduced to the 
 npx skills add jinhuanlei/boring-skills -g -s retro
 ```
 
-Requires Python 3 (stdlib only) and `git`. A new skill is picked up by the next Claude Code session.
+Requires Python 3 (stdlib only) and `git`. The installer asks which agents to install to: pick every agent you want to run retro from. Codex reads it from `~/.agents/skills`. A new skill is picked up by the agent's next session.
 
 ---
 
@@ -24,7 +24,27 @@ Requires Python 3 (stdlib only) and `git`. A new skill is picked up by the next 
 | `/retro batch [7d]` | This repository's sessions from the last 7 days | Same as above, then a [review of your learnings](#learnings-review) |
 | `/retro batch [7d] --all-projects` | Sessions from every project on this machine, last 7 days | Your global instruction files and each project's own, then the same review |
 
+In Codex, type `$retro` and `$retro batch`. Codex cannot start retro on its own (`agents/openai.yaml`), only you can.
+
 Use `/retro` at the end of a session that went badly. Use `/retro batch` about once a week. A batch reads the last 7 days unless you pass another span (`/retro batch 30d`, or hours like `12h`); go longer when you use Claude Code less often. A batch only proposes lessons seen in at least two separate sessions, so it needs enough history to work with.
+
+### Which agent's sessions
+
+A batch reads both agents' sessions, whichever one you run it from. Narrow it with `--source`:
+
+```
+/retro batch 30d --source codex
+```
+
+| `--source` | Reads |
+|---|---|
+| `all` (default) | Claude Code and Codex |
+| `claude` | `~/.claude/projects` |
+| `codex` | `sessions/` and `archived_sessions/` under `~/.codex` (or `$CODEX_HOME`) |
+
+The source picks what is read. Lessons are still written for every installed agent. A Codex session is graded against the files Codex loads (`AGENTS.md`), not against `CLAUDE.md`, which it never saw. Subagent and internal Codex sessions are skipped, as are compressed `.jsonl.zst` ones. ChatGPT web chats are not on your disk and are not read.
+
+The Codex session format was taken from the [Codex source](https://github.com/openai/codex) and tested on made-up files only, not on sessions from a real Codex install.
 
 ### Which sessions count as "this project"
 
@@ -67,7 +87,7 @@ With `--all-projects`, only projects with sessions in that time span are reviewe
 
 ### Which skills count as yours
 
-The script decides, from the skill's real path (after following symlinks). A skill in `~/.claude/skills` or the project's `.claude/skills` is editable only when none of these hold:
+The script decides, from the skill's real path (after following symlinks). A skill in `~/.claude/skills`, `~/.agents/skills`, or the project's `.claude/skills` or `.agents/skills` is editable only when none of these hold:
 
 1. It matches `exclude` in `~/.config/retro/config.json`: its name, or a folder its real path is inside.
 2. It was installed with `npx skills` (its name is in `~/.agents/.skill-lock.json`).
@@ -75,7 +95,7 @@ The script decides, from the skill's real path (after following symlinks). A ski
 4. `include` is set in the same file and does not match it.
 5. `include` is not set and its real path is not inside a git repository.
 
-So without `include`, a skill symlinked from your own repo is editable, and a copied folder with no git history is not. The gate enforces this with an allowlist: a `user` proposal may only write those global instruction files, a `project` proposal only that project's instruction files for the current [local mode](#local-mode), and a `skill` proposal only files inside an editable skill. Anything else is held, including a skill that is not yours. A `skill` proposal also only counts sessions that actually used that skill (through the Skill tool or its slash command).
+So without `include`, a skill symlinked from your own repo is editable, and a copied folder with no git history is not. The gate enforces this with an allowlist: a `user` proposal may only write those global instruction files, a `project` proposal only that project's instruction files for the current [local mode](#local-mode), and a `skill` proposal only files inside an editable skill. Anything else is held, including a skill that is not yours. A `skill` proposal also only counts sessions that actually used that skill (through the Skill tool or its slash command; in Codex, a `$name` mention).
 
 ### Naming your skill folders
 
@@ -129,11 +149,11 @@ So to exclude everything in `~/.claude/skills` except your own skills, write `~/
 ## How it works
 
 ```
-sessions on disk (~/.claude/projects/*.jsonl)
+sessions on disk (~/.claude/projects, ~/.codex/sessions)
     │
     ▼  retro.py prepare        find sessions, group by repository, collapse fork/resume/compact
     │                          copies, distill each to user + assistant text (no model)
-    ▼  Haiku subagent × N      one per session: what helped, what was ignored, what was missing,
+    ▼  cheap subagent × N      one per session: what helped, what was ignored, what was missing,
     │                          each finding with one verbatim quote
     ▼  main agent              merge findings across sessions, draft at most 5 edits
     │
@@ -177,13 +197,14 @@ Reply `p1 p3` to accept those two; anything not named is rejected.
 
 ## Cost
 
-One Haiku subagent per session, roughly 65k to 120k tokens each (most of it the trace). A 20-session batch took a few minutes. `/retro` on the current session uses no subagents.
+One subagent per session (Haiku in Claude Code), roughly 65k to 120k tokens each (most of it the trace). A 20-session batch took a few minutes. `/retro` on the current session uses no subagents.
 
 ---
 
 ## Limits
 
-- Claude Code sessions only.
+- Claude Code and Codex sessions only.
+- A Codex skill that the model picked up without a `$name` mention is not counted as used.
 - At most 5 edits per run, on purpose: small steps, and the next retro sees the result.
 - Rejected edits are not remembered, so a later run may propose one again.
 - When a session was forked into branches, only the branch with the most turns is read.
@@ -197,4 +218,5 @@ One Haiku subagent per session, roughly 65k to 120k tokens each (most of it the 
 | `skills/retro/SKILL.md` | The steps the agent follows |
 | `skills/retro/references/analyze.md` | Prompt for each per-session subagent |
 | `skills/retro/scripts/retro.py` | `prepare`, `gate`, `files` |
+| `skills/retro/agents/openai.yaml` | Stops Codex from starting retro on its own |
 | `skills/retro/scripts/test_retro.py` | Self-check: `python3 test_retro.py` |

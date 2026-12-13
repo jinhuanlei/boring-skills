@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Deterministic half of the retro skill: find and distill Claude Code sessions, and
-gate proposed memory edits on verified quotes. The model judges; this script counts.
+"""Deterministic half of the retro skill: find and distill Claude Code and Codex sessions,
+and gate proposed memory edits on verified quotes. The model judges; this script counts.
 
-  retro.py prepare (--root PATH | --all-projects) [--since 7d] [--out DIR]
+  retro.py prepare (--root PATH | --all-projects) [--since 7d] [--source all] [--out DIR]
   retro.py gate PROPOSALS.json [--min-sessions 2]
   retro.py files --root PATH
 
-Stdlib only. Reads ~/.claude/projects (and $CLAUDE_CONFIG_DIR/projects); writes only
-under --out. ~/.config/retro/config.json takes `localMode` (default true: project lessons go
-to uncommitted local files, false: to the shared CLAUDE.md and AGENTS.md) and two lists of
-skill names or folders holding skills: `exclude` (never editable) and `include` (when set,
-only these can be editable).
+Stdlib only. Reads ~/.claude/projects (and $CLAUDE_CONFIG_DIR/projects) and the sessions
+under ~/.codex (or $CODEX_HOME); writes only under --out. ~/.config/retro/config.json takes
+`localMode` (default true: project lessons go to uncommitted local files, false: to the shared
+CLAUDE.md and AGENTS.md) and two lists of skill names or folders holding skills: `exclude`
+(never editable) and `include` (when set, only these can be editable).
 """
 import argparse, functools, glob, json, os, re, subprocess, sys, tempfile, time
 
@@ -26,6 +26,10 @@ TMP_PREFIXES = ("/tmp/", "/private/tmp/", "/private/var/folders/", "/var/folders
                 os.path.expanduser("~/Library/Application Support/Claude/scratch-workspaces/"))
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 COMMAND = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
+CODEX_SKILL = re.compile(r"<skill>\s*<name>([^<]+)</name>")
+# The Codex IDE extension puts the context it adds above this line, what the user typed below.
+CODEX_REQUEST = "## My request for Codex:"
+CODEX_INTERNAL = ("subagent", "guardian_review", "memory_consolidation")
 
 
 def project_dirs():
@@ -35,10 +39,23 @@ def project_dirs():
     return [r for r in roots if os.path.isdir(r)]
 
 
-def session_files():
-    # Top level only: subagent transcripts live one level down and are not sessions.
-    for root in project_dirs():
-        yield from glob.glob(os.path.join(root, "*", "*.jsonl"))
+def session_files(source="all"):
+    """(agent, path) for every session transcript of the agents `source` names."""
+    if source in ("all", "claude"):
+        # Top level only: subagent transcripts live one level down and are not sessions.
+        for root in project_dirs():
+            for path in glob.glob(os.path.join(root, "*", "*.jsonl")):
+                yield "claude", path
+    home = codex_home()
+    if home and source in ("all", "codex"):
+        for folders in (("sessions", "*", "*", "*"), ("archived_sessions",)):
+            for path in glob.glob(os.path.join(home, *folders, "rollout-*.jsonl*")):
+                if path.endswith((".jsonl", ".jsonl.zst")):
+                    yield "codex", path
+
+
+def session_id(path):
+    return os.path.basename(path).split(".jsonl")[0]
 
 
 def parse_since(value):
@@ -122,12 +139,88 @@ def read_session(path):
     return events, meta
 
 
+def dicts(value):
+    return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
+def read_codex_session(path):
+    """`read_session` for a Codex rollout. The user's words come only from the user-message
+    events: what Codex injects (AGENTS.md, environment, skill bodies) is only in response
+    items, so none of it can be quoted as something the user said."""
+    sid = session_id(path)
+    events = []
+    meta = {"cwd": None, "entrypoint": None, "self": False, "first": None, "last": None, "links": {sid},
+            "skills": set(), "thread": None, "internal": False}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                d = json.loads(line)
+                kind, p = d["type"], d["payload"]
+                what = p.get("type")
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            ts = d.get("timestamp")
+            if ts:
+                meta["first"] = meta["first"] or ts
+                meta["last"] = ts
+            if kind == "session_meta":
+                # A fork carries its parent's id (and may copy its history). Never link on
+                # `session_id`: a spawned thread shares that with its root.
+                meta["links"].update(i for i in (p.get("id"), p.get("forked_from_id")) if i)
+                if meta["thread"] is None:
+                    start = p.get("source")
+                    meta.update(thread=p.get("id"), cwd=p.get("cwd"),
+                                # `codex exec` is a scripted run, like `claude -p`.
+                                entrypoint="sdk" if start in ("exec", "mcp") else "cli",
+                                internal=p.get("thread_source") in CODEX_INTERNAL or
+                                isinstance(start, dict) and ("subagent" in start or "internal" in start))
+            elif kind == "event_msg":
+                # Older rollouts save `user_message`, paginated ones a `UserMessage` item.
+                item = p["item"] if isinstance(p.get("item"), dict) else {}
+                if what == "user_message":
+                    text = str(p.get("message") or "")
+                elif what == "item_completed" and item.get("type") == "UserMessage":
+                    text = "".join(c.get("text", "") for c in dicts(item.get("content")) if c.get("type") == "text")
+                else:
+                    continue
+                text = text.split(CODEX_REQUEST, 1)[-1].strip()
+                if text:
+                    events.append(("user", text))
+            elif kind != "response_item":
+                continue
+            elif what == "message":
+                texts = [c.get("text", "") for c in dicts(p.get("content"))
+                         if c.get("type") in ("input_text", "output_text")]
+                if p.get("role") == "assistant" and "".join(texts).strip():
+                    events.append(("assistant", "\n".join(texts)))
+                elif p.get("role") == "user":
+                    # A loaded skill arrives as an injected user message.
+                    if any(SENTINEL in t for t in texts):
+                        meta["self"] = True
+                        break
+                    meta["skills"].update(m.group(1) for m in map(CODEX_SKILL.match, map(str.lstrip, texts)) if m)
+            elif what in ("function_call", "custom_tool_call", "local_shell_call", "web_search_call"):
+                args = p.get("arguments", p.get("input", p.get("action")))
+                if not isinstance(args, str):
+                    args = json.dumps(args, ensure_ascii=False)
+                events.append(("tool_use", f"{p.get('name') or what} {args}"))
+            elif what in ("function_call_output", "custom_tool_call_output"):
+                out = p.get("output")
+                if isinstance(out, list):
+                    out = "\n".join(x.get("text", "") for x in dicts(out))
+                events.append(("tool_result", str(out or "")))
+    return events, meta
+
+
+READERS = {"claude": read_session, "codex": read_codex_session}
+
+
 def full_text(events):
     return " ".join(re.sub(r"\s+", " ", t) for _, t in events)
 
 
 def distill(events, sid, meta):
-    lines = [f"# session {sid}", f"cwd: {meta['cwd']}  span: {meta['first']} .. {meta['last']}", ""]
+    lines = [f"# session {sid} ({meta['agent']})", f"cwd: {meta['cwd']}  span: {meta['first']} .. {meta['last']}", ""]
     for role, text in events:
         if role == "user":
             lines.append(f"## USER\n{text[:MESSAGE_CHARS]}" + (" ⟦retro: truncated⟧" if len(text) > MESSAGE_CHARS else ""))
@@ -226,12 +319,15 @@ def matches(entries, name, real):
 
 
 def skills(root, user=True):
-    """Skills a session here loads, by name. Editable only with proof the user owns the
-    source: not installed from a registry or a plugin, not excluded, and matched by
+    """Skills a Claude Code or Codex session here loads, by name. Editable only with proof the
+    user owns the source: not installed from a registry or a plugin, not excluded, and matched by
     `include` or, when that is not set, inside a git working tree. Anything else is
     someone else's or unknown, so its lessons stay notes."""
     claude_dir = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
-    dirs = ([os.path.join(claude_dir, "skills")] if user else []) + ([os.path.join(root, ".claude", "skills")] if root else [])
+    # Codex's folder comes first at each level, so a Claude Code skill of the same name wins.
+    dirs = [os.path.expanduser("~/.agents/skills"), os.path.join(claude_dir, "skills")] if user else []
+    if root:
+        dirs += [os.path.join(root, ".agents", "skills"), os.path.join(root, ".claude", "skills")]
     lock = read_json(os.path.expanduser("~/.agents/.skill-lock.json")).get("skills") or {}
     exclude, include = skill_filters()
     out = {}
@@ -288,10 +384,13 @@ def cmd_prepare(args):
         skipped[reason] = skipped.get(reason, 0) + 1
 
     candidates = {}
-    for path in session_files():
+    for agent, path in session_files(args.source):
         if os.path.getmtime(path) < cutoff:
             continue
-        events, meta = read_session(path)
+        if path.endswith(".zst"):  # shortcut: stdlib reads zstd only from Python 3.14.
+            skip("compressed Codex session, not read")
+            continue
+        events, meta = READERS[agent](path)
         cwd = meta["cwd"] or ""
         if not cwd:
             continue
@@ -304,12 +403,15 @@ def cmd_prepare(args):
         if root and project != root:
             skip("belongs to a nested project")
             continue
+        if meta.get("internal"):
+            skip("Codex subagent or internal session")
+            continue
         user_turns = sum(1 for r, _ in events if r == "user")
         if user_turns < MIN_USER_TURNS:
             skip(f"fewer than {MIN_USER_TURNS} user turns")
             continue
-        meta["project"] = project
-        candidates[os.path.splitext(os.path.basename(path))[0]] = (events, meta, user_turns)
+        meta.update(project=project, agent=agent)
+        candidates[session_id(path)] = (events, meta, user_turns)
 
     # One trace per family: copies share their history, so analyzing each would bill and
     # count the same turns twice. shortcut: keeps the copy with the most user turns, so turns
@@ -330,14 +432,15 @@ def cmd_prepare(args):
             f.write(distill(events, sid, meta))
         projects.setdefault(meta["project"], {**memory_files(meta["project"], user=False),
                                               "skills": skills(meta["project"], user=False)})
+        own = projects[meta["project"]]
         sessions.append({
-            "session": sid, "family": family, "project": shown(meta["project"]), "cwd": meta["cwd"],
+            "session": sid, "source": meta["agent"], "family": family, "project": shown(meta["project"]), "cwd": meta["cwd"],
             "last": meta["last"], "user_turns": user_turns, "skills_used": sorted(meta["skills"]),
             "interactive": not str(meta["entrypoint"] or "").startswith("sdk"),
             "trace": trace_path, "trace_chars": os.path.getsize(trace_path),
             # Everything this session loaded: what {MEMORY_FILES} in the analysis prompt gets.
-            "memory_files": [*user["targets"], *user["context"],
-                             *projects[meta["project"]]["targets"], *projects[meta["project"]]["context"]],
+            "memory_files": codex_memory_files(meta["project"]) if meta["agent"] == "codex" else
+            [*user["targets"], *user["context"], *own["targets"], *own["context"]],
         })
     sessions.sort(key=lambda s: s["last"] or "")
     json.dump({"root": shown(root) if root else "all projects", "since": args.since, "out": out,
@@ -369,15 +472,33 @@ def once(claude, codex):
     return [codex] if shared else [claude, codex]
 
 
+def codex_global(home):
+    """Codex reads only the first non-empty of these two."""
+    override = os.path.join(home, "AGENTS.override.md")
+    return override if os.path.isfile(override) and os.path.getsize(override) else os.path.join(home, "AGENTS.md")
+
+
+def codex_memory_files(root):
+    """What a Codex session in `root` loaded. It never reads CLAUDE.md, so grading it against
+    that file would call an unseen rule violated."""
+    home = codex_home()
+    agents = os.path.join(root, "AGENTS.override.md")
+    files = [codex_global(home), agents if os.path.isfile(agents) else os.path.join(root, "AGENTS.md")]
+    if os.path.isfile(files[0]):
+        with open(files[0], encoding="utf-8", errors="replace") as f:
+            if "AGENTS.local.md" in f.read():  # loaded only when the global file says so
+                files.append(os.path.join(root, "AGENTS.local.md"))
+    files += [os.path.expanduser("~/.learnings/global.md"), os.path.join(root, ".learnings", "project.md")]
+    return [shown(p) for p in files if os.path.isfile(p)]
+
+
 def user_files():
     """The global instruction file of each installed agent: a user lesson goes to all of them."""
     claude = os.path.join(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")), "CLAUDE.md")
     home = codex_home()
     if not home:
         return [claude]
-    # Codex reads only the first non-empty of these two.
-    override = os.path.join(home, "AGENTS.override.md")
-    return once(claude, override if os.path.isfile(override) and os.path.getsize(override) else os.path.join(home, "AGENTS.md"))
+    return once(claude, codex_global(home))
 
 
 def ignored(path):
@@ -421,6 +542,7 @@ def memory_files(root, user=True):
             context += shared
         else:
             targets += [*shared, os.path.join(root, "CLAUDE.local.md")]
+        context.append(os.path.join(root, "AGENTS.override.md"))  # Codex reads it over AGENTS.md
         context += sorted(glob.glob(os.path.join(root, ".claude", "rules", "*.md")))
         # Claude Code's per-project auto memory: its index loads into every session here.
         context.append(os.path.join(claude_dir, "projects", re.sub(r"[^A-Za-z0-9]", "-", root), "memory", "MEMORY.md"))
@@ -469,11 +591,16 @@ def target_blocked(p, project):
 def cmd_gate(args):
     with open(args.proposals, encoding="utf-8") as f:
         proposals = json.load(f).get("proposals", [])
-    loaded = {os.path.splitext(os.path.basename(p))[0]: read_session(p) for p in session_files()}
+    # Every agent's sessions, whatever --source `prepare` had: a quote must be found.
+    loaded = {session_id(p): READERS[agent](p) for agent, p in session_files() if not p.endswith(".zst")}
+    loaded = {sid: s for sid, s in loaded.items() if not s[1].get("internal")}
     fam = families({sid: meta["links"] for sid, (_, meta) in loaded.items()})
     # "current" is the session that loaded this skill most recently, not a cwd guess: the
     # shell's cwd drifts, and another session may be running in the same directory.
     running = [sid for sid, (_, meta) in loaded.items() if meta["self"]]
+    # Codex names the running thread, so two retros at once cannot be mixed up there.
+    thread = os.environ.get("CODEX_THREAD_ID")
+    running = [sid for sid in running if thread and loaded[sid][1].get("thread") == thread] or running
     current = max(running, key=lambda sid: loaded[sid][1]["last"] or "") if running else None
     if current is None and any(ev.get("session") == "current" for p in proposals for ev in p.get("evidence", [])):
         raise SystemExit("gate: no session has loaded the retro skill, so 'current' cannot be resolved")
@@ -521,6 +648,7 @@ def main():
     p = sub.add_parser("prepare", help="find and distill sessions, print a JSON manifest")
     p.add_argument("--since", default="7d")
     p.add_argument("--all-projects", action="store_true")
+    p.add_argument("--source", choices=("all", "claude", "codex"), default="all", help="whose sessions to read")
     p.add_argument("--root", help="repository root; required unless --all-projects")
     p.add_argument("--out")
     g = sub.add_parser("gate", help="verify quotes and count distinct sessions per proposal")

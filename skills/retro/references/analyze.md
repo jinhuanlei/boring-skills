@@ -1,6 +1,6 @@
 # retro: per-session analysis
 
-You are grading one Claude Code session against the memory files that were loaded during it.
+You are grading one coding agent session (Claude Code or Codex) against the memory files that were loaded during it.
 Read-only: change no file.
 
 Inputs:

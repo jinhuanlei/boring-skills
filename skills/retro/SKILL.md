@@ -1,6 +1,12 @@
 ---
 name: retro
-description: Retrospective over Claude Code sessions (this one, or a batch from the last N days) that proposes small, quote-backed edits to the project and user memory files and to skills the user owns. A batch ends with a review of the auto-learnings entries. Type /retro or /retro batch.
+metadata:
+  files:
+    - SKILL.md
+    - agents/
+    - references/
+    - scripts/
+description: Retrospective over Claude Code and Codex sessions (this one, or a batch from the last N days) that proposes small, quote-backed edits to the project and user memory files and to skills the user owns. A batch ends with a review of the auto-learnings entries. Type /retro or /retro batch in Claude Code, $retro or $retro batch in Codex.
 disable-model-invocation: true
 ---
 
@@ -10,6 +16,9 @@ A retro reads past sessions as evidence and proposes a few edits to the memory f
 backed by verbatim quotes. You judge what the sessions show; `scripts/retro.py` does the
 counting, so a proposal reaches the user only after the script has found its quotes in the
 raw sessions. Run the script as `python3 <this skill's base directory>/scripts/retro.py`.
+
+This skill runs in Claude Code and in Codex. In Codex, read `$retro` wherever this file says
+`/retro`. When the sandbox blocks a write, ask for approval for that write.
 
 **Root** means the repository this session works in: `git rev-parse --show-toplevel` from
 the session's starting directory, or that directory itself outside git. Pass it as `--root`
@@ -24,6 +33,10 @@ wherever the script takes it.
 | `/retro batch [7d] --all-projects` | sessions of every project on this machine, each tied to its own repository | `--min-sessions 2` |
 
 `[7d]` limits a batch to sessions from the last 7 days; the user may give another span.
+
+A batch reads Claude Code and Codex sessions, whichever agent runs it. `--source claude` or
+`--source codex` after the command reads only that agent's. The source picks what is read;
+lessons are still written for every installed agent.
 
 ## Targets
 
@@ -65,18 +78,19 @@ entries is dropped; step 8 reviews the entries as they are.
 ## Batch steps
 
 1. **Prepare.** Run `retro.py prepare --root <root> --since <span>` (or
-   `--all-projects` in place of `--root`). `<span>` is the user's, else `7d`. It prints
-   a manifest: the `user` memory files, each project's memory files under `projects`,
-   and one distilled trace per session (fork, resume and compact copies collapse into
-   one), plus counts of what it skipped. Tell the user the session count per project and
+   `--all-projects` in place of `--root`), adding `--source <agent>` when the user gave one.
+   `<span>` is the user's, else `7d`. It prints a manifest: the `user` memory files, each
+   project's memory files under `projects`, and one distilled trace per session (fork,
+   resume and compact copies collapse into one), plus counts of what it skipped. Tell the user the session count per project and
    the skips. Zero sessions ends the retro.
 2. **Read memory.** Read every file in `user` (`user_write_to` included) and in each
    project's `targets`, `context` and `write_to`. Done when you can say which lines each one holds.
-3. **Analyze.** For each manifest session, dispatch one subagent with `model: "haiku"`,
-   whose prompt is [`references/analyze.md`](references/analyze.md) with `{TRACE}`,
-   `{SESSION}`, `{MEMORY_FILES}` (that session's `memory_files`), and `{SKILLS}` (its
+3. **Analyze.** For each manifest session, dispatch one subagent on your cheapest model
+   (`model: "haiku"` in Claude Code), whose prompt is
+   [`references/analyze.md`](references/analyze.md) with `{TRACE}`, `{SESSION}`, `{MEMORY_FILES}` (that session's `memory_files`), and `{SKILLS}` (its
    `skills_used`) filled in. Start them in batches of at most 8 parallel subagents. Done
-   when every session has returned JSON or is listed as failed.
+   when every session has returned JSON or is listed as failed. Without subagents, grade the
+   traces yourself, one at a time, with the same prompt.
 4. **Cluster.** Merge findings that describe the same mistake or the same memory line.
    `user` findings merge across all projects; `project` findings merge only within one
    project; `skill` findings merge per skill. Read the `SKILL.md` of every editable skill
