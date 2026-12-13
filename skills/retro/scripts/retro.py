@@ -36,6 +36,7 @@ CODEX_REQUEST = "## My request for Codex:"
 CODEX_INTERNAL = ("subagent", "guardian_review", "memory_consolidation")
 REVIEW_PAGE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "review.html")
 # Codex loads AGENTS.local.md only when its global file says to.
+DISCUSS = "discuss"  # every item offers it: nothing is written, and the session asks in chat
 POINTER = "If the repository root has AGENTS.local.md, read it before working."
 
 
@@ -803,9 +804,9 @@ def entry_item(e):
             if c["old"] not in read_text(os.path.expanduser(c["file"])):
                 raise SystemExit(f"review: entry {eid!r}: `{choice}` changes text that {c['file']} does not have")
     return {**{k: e.get(k) for k in ("id", "heading", "why", "badges", "warnings", "text", "default", "suggest")},
-            "file": shown(os.path.expanduser(e["file"])), "choices": list(edits),
-            "edits": {choice: [described({**c, "file": os.path.expanduser(c["file"])}, {}, None) for c in todo]
-                      for choice, todo in edits.items()}}
+            "file": shown(os.path.expanduser(e["file"])), "choices": list(dict.fromkeys([*edits, DISCUSS])),
+            "edits": {**{choice: [described({**c, "file": os.path.expanduser(c["file"])}, {}, None) for c in todo]
+                         for choice, todo in edits.items()}, DISCUSS: []}}
 
 
 def review_items(data, min_sessions):
@@ -831,8 +832,8 @@ def review_items(data, min_sessions):
             "id": p.get("id"), "heading": heading, "why": p["why"],
             "badges": ["seen in 1 session" if seen == 1 else f"seen in {seen} sessions"],
             "warnings": [warning] if warning else [],
-            "edits": {"accept": [described(c, p, project) for c in changes], "reject": []}, "quotes": r["quotes"],
-            "choices": ["accept", "reject"], "default": "reject", "suggest": "accept"})
+            "edits": {"accept": [described(c, p, project) for c in changes], "reject": [], DISCUSS: []},
+            "quotes": r["quotes"], "choices": ["accept", "reject", DISCUSS], "default": "reject", "suggest": "accept"})
     items += [entry_item(e) for e in data.get("entries") or []]
     ids = [i["id"] for i in items + held]
     if not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
@@ -925,12 +926,13 @@ def cmd_review(args):
     items, held = review_items(data, args.min_sessions)
     page = {"title": data.get("title") or "retro", "items": items, "held": held}
     choices = serve_review(page, stem, args.timeout, not args.no_open) if items else {}
-    result = {"choices": choices, "changes": {}, "held": [{"id": h["id"], "reason": h["reason"]} for h in held]}
+    result = {"choices": choices, "changes": {}, "held": [{"id": h["id"], "reason": h["reason"]} for h in held],
+              DISCUSS: [i["id"] for i in items if choices[i["id"]] == DISCUSS]}
     proposals = {p.get("id"): p for p in data.get("proposals") or []}
     entries = {e.get("id"): e for e in data.get("entries") or []}
     for i in items:
         choice = choices[i["id"]]
-        if choice == i["default"]:
+        if choice in (i["default"], DISCUSS):
             continue
         # The page may have waited for hours, and another retro may have written meanwhile:
         # plan again from the files as they are now.

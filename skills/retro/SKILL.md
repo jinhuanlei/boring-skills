@@ -155,6 +155,12 @@ entries is dropped; step 8 reviews the entries as they are.
    between. Before writing a file in a project's `not_ignored`, add its name to the file
    that `git rev-parse --git-path info/exclude` names there; `.gitignore` is committed, so
    leave it. Report what was written where and what was held.
+
+   Every card also offers "Talk it over in chat first". The ids picked that way are in
+   `discuss`: nothing was written for them. After reporting, take them one at a time in
+   chat: say what the sessions show and your honest read of whether it will recur or was a
+   one-off, then ask whether to write it, reword it, or drop it. Write only on a clear
+   answer, with the edit the card showed or the wording agreed in chat.
 8. **Review learnings.** Run this last, also when no proposal passed. Take every
    `.learnings/` file in the manifest's `context` lists (`user` and each project), and
    skip the step when none of them holds an entry. Invoke the `auto-learnings` skill with
@@ -190,7 +196,7 @@ entries is dropped; step 8 reviews the entries as they are.
    without asking again, keep project files out of git as in step 7, then record the
    check as the auto-learnings review says. The user approved these entries when they
    were saved, so they need no session quotes and no gate. When the skill is not
-   installed, name the files and stop.
+   installed, name the files and stop. Entries in `discuss` go to chat as in step 7.
 
 ## Current-session steps
 

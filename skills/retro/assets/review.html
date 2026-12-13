@@ -40,6 +40,7 @@
   .steps { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 0; padding: 0; }
   .steps button { min-width: 40px; padding: 5px 10px; color: var(--mute); font-variant-numeric: tabular-nums; }
   .steps button[data-state="same"] { background: var(--quiet); color: var(--ink); }
+  .steps button[data-state="talk"] { background: var(--quiet); border-style: dashed; border-color: var(--ink); color: var(--ink); }
   .steps button[data-state="changed"] { background: var(--add-bg); border-color: var(--go); color: var(--ink); }
   .steps button[aria-current] { outline: 2px solid var(--ink); outline-offset: 1px; color: var(--ink); font-weight: 700; }
 
@@ -136,6 +137,7 @@ const list = names => names.length < 3 ? names.join(" and ") : `${names.slice(0,
 
 // A choice is named by what it does; the line under it says to which files.
 function labelFor(choice, item) {
+  if (choice === "discuss") return "Talk it over in chat first";
   const first = (item.edits.accept || [])[0] || {};
   if (choice === "accept") return !first.old ? "Add this rule" : first.new ? "Use the new wording" : "Delete the rule";
   if (choice === "reject") return !first.old ? "Don’t add it" : "Leave it as it is";
@@ -145,7 +147,8 @@ function labelFor(choice, item) {
     promote: "Move into your instruction files", "on-demand": "Move to its own file, read only when needed"}[choice] || choice;
 }
 
-function effect(edits) {
+function effect(edits, choice) {
+  if (choice === "discuss") return "Nothing is written. After you finish, your session asks you about it";
   if (!edits.length) return "Nothing changes";
   const verbs = new Map();
   for (const e of edits) {
@@ -211,6 +214,8 @@ function editBlocks(edits) {
 
 // What happens with the current pick; before any pick, what the suggestion would do.
 function preview(item, picked) {
+  if (picked === "discuss") return [el("p", {class: "head"}, "Nothing is written now"),
+    el("p", {}, "After you finish, your session brings this up in chat, so you can talk it through before deciding.")];
   const shown = picked || item.suggest || item.default;
   const edits = item.edits[shown] || [];
   if (edits.length) return [el("p", {class: "head"}, picked ? "What this changes" : "Suggested change"), editBlocks(edits)];
@@ -243,7 +248,8 @@ async function main() {
   const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
   const answers = {};
   const chosen = item => answers[item.id] || item.default;
-  const changed = () => items.filter(item => chosen(item) !== item.default);
+  const changed = () => items.filter(item => ![item.default, "discuss"].includes(chosen(item)));
+  const talk = () => items.filter(item => chosen(item) === "discuss");
   let step = 0, sent = false;
 
   $("title").textContent = document.title = title;
@@ -264,7 +270,7 @@ async function main() {
         el("span", {},
           el("span", {class: "name"}, labelFor(choice, item)),
           choice === item.suggest && el("span", {class: "suggested"}, "Suggested"),
-          el("span", {class: "effect"}, effect(item.edits[choice] || []))))));
+          el("span", {class: "effect"}, effect(item.edits[choice] || [], choice))))));
     options.addEventListener("change", event => { answers[item.id] = event.target.value; show(); refresh(); });
     show();
     return el("section", {class: "card"},
@@ -299,7 +305,7 @@ async function main() {
     for (const item of changes) {
       for (const e of item.edits[chosen(item)]) byFile.set(e.file, [...new Set([...(byFile.get(e.file) || []), item])]);
     }
-    const same = items.filter(item => !changes.includes(item));
+    const same = items.filter(item => !changes.includes(item) && !talk().includes(item));
     end.replaceChildren(el("div", {},
       el("h2", {tabindex: "-1"}, changes.length ? "Ready to apply" : "Nothing will change"),
       el("p", {class: "mute"}, changes.length
@@ -307,6 +313,7 @@ async function main() {
         : "Every file stays as it is. Press the button below to close the review."),
       changes.length > 0 && [el("p", {class: "label"}, "Files that will change"),
         [...byFile].map(([file, its]) => el("div", {class: "file"}, el("p", {class: "path"}, file), el("ul", {class: "picks"}, its.map(line))))],
+      talk().length > 0 && [el("p", {class: "label"}, "To talk over in chat after you finish"), el("ul", {class: "picks"}, talk().map(line))],
       same.length > 0 && [el("p", {class: "label"}, "No change"), el("ul", {class: "picks"}, same.map(line))],
       held.length > 0 && el("details", {},
         el("summary", {}, `${held.length} more ${held.length === 1 ? "idea" : "ideas"}, not offered`),
@@ -325,7 +332,8 @@ async function main() {
       if (k === step) pill.setAttribute("aria-current", "step");
       else pill.removeAttribute("aria-current");
       if (!item) return;
-      pill.dataset.state = !answers[item.id] ? "open" : chosen(item) !== item.default ? "changed" : "same";
+      pill.dataset.state = !answers[item.id] ? "open" : chosen(item) === "discuss" ? "talk"
+        : chosen(item) !== item.default ? "changed" : "same";
       pill.setAttribute("aria-label", `${noun} ${k + 1}: ${answers[item.id] ? labelFor(chosen(item), item) : "not decided"}`);
     });
     $("back").style.visibility = step ? "visible" : "hidden";
@@ -360,8 +368,9 @@ async function main() {
       sent = true;
       $("next").hidden = true;
       $("back").style.visibility = "hidden";
+      const asks = talk().length;
       $("status").textContent = (count ? `Sent ${plural(count, "change")}. Your session makes them now.`
-        : "Sent. Nothing will change.") + " You can close this tab.";
+        : "Sent. Nothing will change.") + (asks ? ` It asks you about ${asks} in chat.` : "") + " You can close this tab.";
     } catch (error) {
       controls.forEach(c => c.disabled = false);
       $("status").textContent = `Not sent (${error.message}). If this repeats, review in your session instead.`;

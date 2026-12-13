@@ -191,6 +191,7 @@ A long session is cut to its start and end. Failed calls from the cut middle are
 The findings open on a page in your browser instead of filling the chat. `retro.py review` serves it on `127.0.0.1`.
 
 - One decision at a time, with numbered steps at the top to jump between them. Each reads top to bottom: what went wrong, the edit (each file it touches, the text now and the text after, with the changed words marked), the quotes behind it (folded, marked "You said" or "The agent said"), and your choices.
+- Every card also offers "Talk it over in chat first", for when you are not sure a lesson is a pattern or a one-off. Nothing is written for it; after you finish, the session brings it up in chat and writes it only if you agree there.
 - Each choice says what it does and to which files ("Adds it to ~/.claude/CLAUDE.md"). Picking one shows its edit. Before you pick, the suggestion is shown. A step you skip counts as no change.
 - The last step lists every change grouped by file, the rest under "No change", and the proposals the gate held, with the reason. Its button says what will happen ("Apply 1 change and finish" or "Finish, change nothing"). Your session then wakes up, applies only what you accepted, and reports what it wrote. The files are read again when you submit, so a rule that another review wrote meanwhile is not written twice; it is reported as skipped.
 - The [learnings review](#learnings-review) uses the same page, with every saved entry as a step.

@@ -285,6 +285,8 @@ def call(url, body=None, **headers):
 def start_review(path, env):
     """A running `review`, and the address it wrote."""
     url_file = os.path.splitext(path)[0] + ".url"
+    if os.path.exists(url_file):  # an earlier run's address must not be mistaken for this one's
+        os.remove(url_file)
     proc = subprocess.Popen([sys.executable, os.path.join(HERE, "retro.py"), "review", path, "--no-open", "--timeout", "30"],
                             env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     for _ in range(200):
@@ -325,6 +327,7 @@ def test_review_page_collects_only_the_users_choices(tmp):
     assert item_shown["why"] == p["why"] and item_shown["quotes"][0]["who"] == "user"
     assert [c["old"] for c in item_shown["edits"]["accept"]] == ["- run tests with make"]
     assert item_shown["edits"]["reject"] == []
+    assert item_shown["choices"] == ["accept", "reject", "discuss"] and item_shown["edits"]["discuss"] == []
 
     accept = {"choices": {"p1": "accept"}}
     assert call(base + "/wrong/data")[0] == 404 and call(url + "data", Host="evil.example")[0] == 403
@@ -356,7 +359,7 @@ def test_review_page_collects_only_the_users_choices(tmp):
     json.dump({"entries": [entry("L1", pnpm, rewrite=reword), entry("L2", rg, promote=promote)]}, open(entries, "w"))
     proc, url = start_review(entries, env)
     shown_entry = json.loads(call(url + "data")[1])["items"][0]
-    assert shown_entry["file"] == "~/global.md" and shown_entry["choices"] == ["keep", "rewrite"]
+    assert shown_entry["file"] == "~/global.md" and shown_entry["choices"] == ["keep", "rewrite", "discuss"]
     assert shown_entry["edits"]["rewrite"][0]["old"] == pnpm, "the page shows the exact text it replaces"
     saved = open(store).read()
     open(store, "w").write(saved.replace("use pnpm", "use yarn"))  # changed while the page was open
@@ -391,6 +394,12 @@ def test_review_page_collects_only_the_users_choices(tmp):
     result = json.loads(proc.communicate(timeout=10)[0])
     assert result["changes"] == {} and result["held"] == [{"id": "p1", "reason": "every file already says it"}], result
     open(claude_md, "w").write("- run tests with make\n")
+
+    # Talk it over in chat: nothing is planned, and the id is reported for the session to ask.
+    proc, url = start_review(path, env)
+    assert call(url + "submit", {"choices": {"p1": "discuss"}}, Origin=url.rsplit("/", 2)[0])[0] == 200
+    result = json.loads(proc.communicate(timeout=10)[0])
+    assert result["discuss"] == ["p1"] and result["changes"] == {}, result
 
     late = subprocess.run([sys.executable, os.path.join(HERE, "retro.py"), "review", path, "--no-open", "--timeout", "1"],
                           env=env, capture_output=True, text=True)
