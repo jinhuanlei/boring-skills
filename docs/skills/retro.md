@@ -12,7 +12,7 @@ Inspired by [backpass](https://github.com/kunchenguid/backpass), reduced to the 
 npx skills add jinhuanlei/boring-skills -g -s retro
 ```
 
-Requires Python 3 (stdlib only) and `git`. The installer asks which agents to install to: pick every agent you want to run retro from. Codex reads it from `~/.agents/skills`. A new skill is picked up by the agent's next session.
+Requires Python 3 (stdlib only), `git` and a browser. The installer asks which agents to install to: pick every agent you want to run retro from. Codex reads it from `~/.agents/skills`. A new skill is picked up by the agent's next session.
 
 ---
 
@@ -161,7 +161,7 @@ sessions on disk (~/.claude/projects, ~/.codex/sessions)
     ▼  retro.py gate           find every quote in the raw session, count distinct sessions,
     │                          reject evidence from another project and edits to skills you
     │                          do not own
-    ▼  you                     reply with the ids to accept
+    ▼  retro.py review         shows them on a local page; you accept or reject, then submit
     │
     ▼  memory files edited
     │
@@ -179,20 +179,18 @@ Held edits are listed with the reason, so you can see what nearly made it. They 
 
 ---
 
-## Example
+## Review page
 
-```
-p1 · rewrite · ~/.claude/CLAUDE.md · 4 sessions
-- - **Cite and verify**: Back each factual claim with a source ...
-+ - **Cite and verify**: Back each factual claim with a source ... A claim about a whole set
-+   (none, only, all, a count) needs the whole set checked; otherwise say exactly what was checked. ...
-  9946ce81 (11-27): "我之前说里面只有一条规则，这是错的，我当时只看了当前目录。"
-  534e81e8 (12-08): "外部 npm 包、MCP server、hook 都没有"
+The findings open on a page in your browser instead of filling the chat. `retro.py review` serves it on `127.0.0.1`.
 
-held: h1 · 1 session · needs 2 session(s) with verified quotes, has 1
-```
+- Each proposal shows every file it changes, a diff, the file's size before and after, and its quotes.
+- Mark each one Accept or Reject (Reject is the default), or use Accept all, then Submit. Your session wakes up, applies only what you accepted, and reports what it wrote.
+- Proposals the gate held are listed with the reason and cannot be accepted.
+- The [learnings review](#learnings-review) uses the same page, with keep, rewrite, move, promote, on-demand and delete for each entry.
 
-Reply `p1 p3` to accept those two; anything not named is rejected.
+The page is one fixed file, [`assets/review.html`](../../skills/retro/assets/review.html), filled with data at run time. Its address holds a random token, the server takes a submit only from that page, and it stops after one submit, or after 24 hours with nothing accepted. The page itself never edits files.
+
+If the page cannot open (a remote machine, no browser), the review happens in the chat. Codex's sandbox blocks local ports, so Codex asks your approval before it starts the page.
 
 ---
 
@@ -218,6 +216,7 @@ One subagent per session (Haiku in Claude Code), roughly 65k to 120k tokens each
 |---|---|
 | `skills/retro/SKILL.md` | The steps the agent follows |
 | `skills/retro/references/analyze.md` | Prompt for each per-session subagent |
-| `skills/retro/scripts/retro.py` | `prepare`, `gate`, `files` |
+| `skills/retro/scripts/retro.py` | `prepare`, `gate`, `review`, `files` |
+| `skills/retro/assets/review.html` | The review page |
 | `skills/retro/agents/openai.yaml` | Stops Codex from starting retro on its own |
 | `skills/retro/scripts/test_retro.py` | Self-check: `python3 test_retro.py` |

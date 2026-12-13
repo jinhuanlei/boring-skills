@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>retro review</title>
+<!--
+  One static page for every retro review. `retro.py review` serves it and its data; nothing is
+  written into this file. Quotes and file lines come from session transcripts, so everything
+  is inserted as text, never as HTML.
+-->
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f7f6f2; --ink: #1d1c19; --mute: #66625a; --line: #dbd7ce; --chosen: #edf3ea;
+    --add-bg: #e3f2df; --add-ink: #155220; --del-bg: #fae5e2; --del-ink: #86190f; --warn: #7d5200;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614; --ink: #e9e7e1; --mute: #a29e94; --line: #35342f; --chosen: #1b231a;
+      --add-bg: #17311c; --add-ink: #abe6b2; --del-bg: #3b1c18; --del-ink: #f4b5ac; --warn: #e5b55c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 24px 16px 110px; }
+  h1 { font-size: 22px; margin: 0; }
+  h2 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
+  h3 { font-size: 13px; margin: 14px 0 4px; font-weight: 600; }
+  .mute { color: var(--mute); }
+  .small { font-size: 13px; }
+  .item { border-top: 1px solid var(--line); padding: 18px 12px; }
+  .item[data-changed] { background: var(--chosen); }
+  .head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+  .warn { color: var(--warn); }
+  .choices { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+  .choices input { position: absolute; opacity: 0; }
+  .choices span {
+    display: block; padding: 5px 14px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+    text-transform: capitalize; background: var(--bg);
+  }
+  .choices input:checked + span { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+  .choices input:focus-visible + span, button:focus-visible, summary:focus-visible { outline: 2px solid var(--add-ink); outline-offset: 2px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  pre, .path { font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  pre { margin: 0; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .path { overflow-wrap: anywhere; }
+  .add { background: var(--add-bg); color: var(--add-ink); }
+  .del { background: var(--del-bg); color: var(--del-ink); }
+  blockquote { margin: 8px 0 0; padding: 0; }
+  blockquote p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  summary { cursor: pointer; margin-top: 8px; }
+  .bar {
+    position: fixed; inset: auto 0 0 0; background: var(--bg); border-top: 1px solid var(--line);
+    display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: center; padding: 12px 16px;
+  }
+  button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--ink); border-color: var(--ink); color: var(--bg); font-weight: 600; }
+  button:disabled, input:disabled + span { cursor: default; opacity: .55; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">retro review</h1>
+  <p class="mute" id="summary">Loading...</p>
+  <div id="items"></div>
+  <section id="held"></section>
+</main>
+<div class="bar" id="bar" hidden>
+  <span id="status" role="status"></span>
+  <button type="button" id="all"></button>
+  <button type="button" id="reset"></button>
+  <button type="button" id="submit" class="primary">Submit</button>
+</div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+// Strings become text nodes: nothing from a session is ever parsed as HTML.
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs || {})) node.setAttribute(name, value);
+  node.append(...children.filter(child => child || child === 0));
+  return node;
+}
+
+const diff = (text, cls, mark) =>
+  text && el("pre", {class: cls}, text.replace(/\n$/, "").split("\n").map(line => mark + line).join("\n"));
+
+const quote = q => el("blockquote", {},
+  el("p", {}, `"${q.quote}"`),
+  el("div", {class: "small mute"}, [q.session, q.date, q.class].filter(Boolean).join(" · ")));
+
+function choiceGroup(item) {
+  const group = el("fieldset", {class: "choices"}, el("legend", {class: "sr"}, `Decision for ${item.id}`));
+  for (const choice of item.choices) {
+    const input = el("input", {type: "radio", name: item.id, value: choice});
+    input.defaultChecked = input.checked = choice === item.default;
+    group.append(el("label", {}, input, el("span", {}, choice)));
+  }
+  return group;
+}
+
+function render(item) {
+  const quotes = item.quotes || [];
+  return el("article", {class: "item", "data-id": item.id},
+    el("div", {class: "head"}, el("h2", {}, `${item.id} · ${item.heading || ""}`), choiceGroup(item)),
+    el("div", {class: "tags small"},
+      ...(item.badges || []).map(text => el("span", {class: "mute"}, text)),
+      ...(item.warnings || []).map(text => el("span", {class: "warn"}, text))),
+    item.text && el("pre", {}, item.text),
+    ...(item.changes || []).flatMap(change => [
+      el("h3", {class: "path"}, change.file),
+      el("div", {class: "tags small"},
+        el("span", {class: "mute"}, change.size),
+        ...(change.flags || []).map(text => el("span", {class: "warn"}, text))),
+      diff(change.old, "del", "- "),
+      diff(change.new, "add", "+ "),
+    ]),
+    quotes.length && el("h3", {}, "Evidence"),
+    ...quotes.slice(0, 2).map(quote),
+    quotes.length > 2 && el("details", {}, el("summary", {}, `${quotes.length - 2} more`), ...quotes.slice(2).map(quote)));
+}
+
+async function main() {
+  const reply = await fetch("data");
+  if (!reply.ok) throw new Error(reply.status);
+  const {title, items, held} = await reply.json();
+  const proposals = items.every(item => item.choices.includes("accept"));
+  const chosen = item => document.querySelector(`input[name="${CSS.escape(item.id)}"]:checked`).value;
+
+  $("title").textContent = document.title = title;
+  $("summary").textContent = `${items.length} to decide` + (held.length ? `, ${held.length} held back` : "") +
+    ". Nothing changes until you submit.";
+  $("items").append(...items.map(render));
+  if (held.length) $("held").append(
+    el("h2", {}, "Held back"),
+    ...held.map(h => el("article", {class: "item"},
+      el("h2", {}, `${h.id} · ${h.heading}`),
+      el("div", {class: "small warn"}, h.reason),
+      h.text && el("pre", {}, h.text))));
+
+  function refresh() {
+    let count = 0;
+    for (const item of items) {
+      const changed = chosen(item) !== item.default;
+      count += changed;
+      document.querySelector(`article[data-id="${CSS.escape(item.id)}"]`).toggleAttribute("data-changed", changed);
+    }
+    $("status").textContent = `${count} of ${items.length} ${proposals ? "accepted" : "changed"}`;
+  }
+  const choose = pick => {
+    for (const item of items) {
+      const input = document.querySelector(`input[name="${CSS.escape(item.id)}"][value="${CSS.escape(pick(item) || item.default)}"]`);
+      input.checked = true;
+    }
+    refresh();
+  };
+
+  $("all").textContent = proposals ? "Accept all" : "Take all suggestions";
+  $("reset").textContent = proposals ? "Reject all" : "Keep all";
+  $("all").onclick = () => choose(item => item.suggest);
+  $("reset").onclick = () => choose(item => item.default);
+  $("items").onchange = refresh;
+  $("submit").onclick = async () => {
+    const controls = document.querySelectorAll("button, input");
+    const choices = Object.fromEntries(items.map(item => [item.id, chosen(item)]));
+    controls.forEach(c => c.disabled = true);
+    $("status").textContent = "Sending...";
+    try {
+      const sent = await fetch("submit", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({choices})});
+      if (!sent.ok) throw new Error(sent.status);
+      $("status").textContent = "Sent. Your session applies your choices. You can close this tab.";
+    } catch (error) {
+      controls.forEach(c => c.disabled = false);
+      $("status").textContent = `Not sent (${error.message}). If this repeats, review in your session instead.`;
+    }
+  };
+  refresh();
+  $("bar").hidden = false;
+}
+
+main().catch(error => $("summary").textContent = `Could not load the review (${error.message}). Go back to your session.`);
+</script>
+</body>
+</html>

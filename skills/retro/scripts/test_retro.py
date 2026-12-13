@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Self-check for retro.py: event parsing, self-run detection, and the quote gate."""
-import contextlib, io, json, os, subprocess, sys, tempfile
+import contextlib, io, json, os, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 import retro
 
@@ -245,6 +245,87 @@ def test_machine_without_claude_code_gets_only_agents_files(tmp):
     del os.environ["CODEX_HOME"]
 
 
+def call(url, body=None, **headers):
+    request = urllib.request.Request(url, None if body is None else json.dumps(body).encode(), headers)
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=5) as reply:
+            return reply.status, reply.read()
+    except urllib.error.HTTPError as e:
+        return e.code, b""
+
+
+def start_review(path, env):
+    """A running `review`, and the address it wrote."""
+    url_file = os.path.splitext(path)[0] + ".url"
+    proc = subprocess.Popen([sys.executable, os.path.join(HERE, "retro.py"), "review", path, "--no-open", "--timeout", "30"],
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for _ in range(200):
+        if os.path.exists(url_file) and open(url_file).read().endswith("\n"):
+            return proc, open(url_file).read().strip()
+        assert proc.poll() is None, proc.stderr.read()
+        time.sleep(0.05)
+    proc.kill()
+    raise AssertionError("review never wrote its address")
+
+
+def test_review_page_collects_only_the_users_choices(tmp):
+    tmp = os.path.realpath(tmp)
+    cfg = os.path.join(tmp, "claude")
+    store = os.path.join(cfg, "projects", "-x")
+    os.makedirs(store)
+    claude_md = os.path.join(cfg, "CLAUDE.md")
+    open(claude_md, "w").write("- run tests with make\n")
+    said_it = "run the tests with make test <img src=x>"
+    for sid in ("a", "b"):
+        write_session(store, sid, [line("user", said_it)])
+    env = {**os.environ, "HOME": tmp, "CLAUDE_CONFIG_DIR": cfg}
+    evidence = [{"session": s, "quote": said_it} for s in ("a", "b")]
+    p = {"kind": "rewrite", "scope": "user", "target": claude_md, "old": "- run tests with make",
+         "text": "- run tests with `make test`", "evidence": evidence}
+    path = os.path.join(tmp, "proposals.json")
+    json.dump({"proposals": [{**p, "id": "p1"}, {**p, "id": "stale", "old": "- never written"},
+                             {**p, "id": "thin", "evidence": evidence[:1]}]}, open(path, "w"))
+
+    proc, url = start_review(path, env)
+    base = url.rsplit("/", 2)[0]
+    status, page = call(url)
+    assert status == 200 and b"innerHTML" not in page, "session text must never be parsed as HTML"
+    data = json.loads(call(url + "data")[1])
+    assert [i["id"] for i in data["items"]] == ["p1"] and [h["id"] for h in data["held"]] == ["stale", "thin"], data
+    [item_shown] = data["items"]
+    assert item_shown["default"] == "reject" and item_shown["quotes"][0]["quote"] == said_it
+    assert [c["old"] for c in item_shown["changes"]] == ["- run tests with make"]
+
+    accept = {"choices": {"p1": "accept"}}
+    assert call(base + "/wrong/data")[0] == 404 and call(url + "data", Host="evil.example")[0] == 403
+    assert call(url + "submit", accept)[0] == 403, "no Origin"
+    assert call(url + "submit", accept, Origin="http://evil.example")[0] == 403
+    assert call(base + "/wrong/submit", accept, Origin=base)[0] == 403
+    assert call(url + "submit", {"choices": {"stale": "accept"}}, Origin=base)[0] == 400, "held"
+    assert call(url + "submit", {"choices": {"p1": "maybe"}}, Origin=base)[0] == 400
+    assert proc.poll() is None, "a refused request must not end the review"
+    assert call(url + "submit", accept, Origin=base)[0] == 200
+    out, err = proc.communicate(timeout=10)
+    assert proc.returncode == 0, err
+    decisions = os.path.join(tmp, "proposals.decisions.json")
+    result = json.loads(out)
+    assert result == json.load(open(decisions)) and result["choices"] == {"p1": "accept"}
+    assert [c["new"] for c in result["changes"]["p1"]] == ["- run tests with `make test`"]
+    assert open(claude_md).read() == "- run tests with make\n", "the page never edits files"
+
+    entries = os.path.join(tmp, "learnings.json")
+    json.dump({"entries": [{"id": "L1", "heading": "global store", "text": "use pnpm",
+                            "choices": ["keep", "delete"], "default": "keep"}]}, open(entries, "w"))
+    proc, url = start_review(entries, env)
+    assert call(url + "submit", {"choices": {"L1": "delete"}}, Origin=url.rsplit("/", 2)[0])[0] == 200
+    assert json.loads(proc.communicate(timeout=10)[0])["choices"] == {"L1": "delete"}
+
+    late = subprocess.run([sys.executable, os.path.join(HERE, "retro.py"), "review", path, "--no-open", "--timeout", "1"],
+                          env=env, capture_output=True, text=True)
+    assert late.returncode != 0 and "nothing is accepted" in late.stderr, late.stderr
+    assert not os.path.exists(decisions), "an earlier run's answers must not survive"
+
+
 def item(payload, kind="response_item"):
     return json.dumps({"type": kind, "timestamp": "2026-12-01T00:00:00Z", "payload": payload})
 
@@ -441,6 +522,8 @@ if __name__ == "__main__":
         test_user_lessons_reach_every_installed_agent(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_machine_without_claude_code_gets_only_agents_files(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_review_page_collects_only_the_users_choices(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_reads_codex_sessions(tmp)
     with tempfile.TemporaryDirectory() as tmp:

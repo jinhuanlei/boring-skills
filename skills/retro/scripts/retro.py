@@ -4,15 +4,18 @@ and gate proposed memory edits on verified quotes. The model judges; this script
 
   retro.py prepare (--root PATH | --all-projects) [--since 7d] [--source all] [--out DIR]
   retro.py gate PROPOSALS.json [--min-sessions 2]
+  retro.py review ITEMS.json [--min-sessions 2] [--timeout S] [--no-open]
   retro.py files --root PATH
 
 Stdlib only. Reads ~/.claude/projects (and $CLAUDE_CONFIG_DIR/projects) and the sessions
-under ~/.codex (or $CODEX_HOME); writes only under --out. ~/.config/retro/config.json takes
+under ~/.codex (or $CODEX_HOME); writes only under --out and next to the file given to
+`review`, which also serves a page on 127.0.0.1 until the user submits it. ~/.config/retro/config.json takes
 `localMode` (default true: project lessons go to uncommitted local files, false: to the shared
 CLAUDE.md and AGENTS.md) and two lists of skill names or folders holding skills: `exclude`
 (never editable) and `include` (when set, only these can be editable).
 """
-import argparse, functools, glob, json, os, re, subprocess, sys, tempfile, time
+import argparse, functools, glob, http.server, json, os, re, secrets, subprocess, sys, tempfile, threading, time
+import webbrowser
 
 # Present in SKILL.md, so any session that loaded the skill is its own run: never analyzed.
 SENTINEL = "<!-- retro:self-session -->"
@@ -30,6 +33,9 @@ CODEX_SKILL = re.compile(r"<skill>\s*<name>([^<]+)</name>")
 # The Codex IDE extension puts the context it adds above this line, what the user typed below.
 CODEX_REQUEST = "## My request for Codex:"
 CODEX_INTERNAL = ("subagent", "guardian_review", "memory_consolidation")
+REVIEW_PAGE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "review.html")
+# Codex loads AGENTS.local.md only when its global file says to.
+POINTER = "If the repository root has AGENTS.local.md, read it before working."
 
 
 def project_dirs():
@@ -599,9 +605,8 @@ def target_blocked(p, project):
     return None if target in {os.path.realpath(a) for a in allowed} else f"target is not a {scope} memory file"
 
 
-def cmd_gate(args):
-    with open(args.proposals, encoding="utf-8") as f:
-        proposals = json.load(f).get("proposals", [])
+def run_gate(proposals, min_sessions):
+    """One result per proposal, with the verified quotes behind it."""
     # Every agent's sessions, whatever --source `prepare` had: a quote must be found.
     loaded = {session_id(p): READERS[agent](p) for agent, p in session_files() if not p.endswith(".zst")}
     loaded = {sid: s for sid, s in loaded.items() if not s[1].get("internal")}
@@ -617,7 +622,7 @@ def cmd_gate(args):
         raise SystemExit("gate: no session has loaded the retro skill, so 'current' cannot be resolved")
     results = []
     for p in proposals:
-        verified, rejected = set(), []
+        verified, rejected, quotes = set(), [], []
         harmful = set()
         # A project lesson must come from that project's own sessions.
         project = p.get("project") and git_root(os.path.expanduser(p["project"]))
@@ -638,9 +643,11 @@ def cmd_gate(args):
                 rejected.append({"session": sid, "quote": quote, "why": "quote not in session"})
             else:
                 verified.add(fam[sid])
+                quotes.append({"session": sid, "date": (loaded[sid][1]["first"] or "")[:10], "quote": quote,
+                               "class": ev.get("class")})
                 if ev.get("class") == "harmful":
                     harmful.add(fam[sid])
-        need = args.min_sessions
+        need = min_sessions
         if blocked:
             ok, why = False, blocked
         elif p.get("kind") == "remove":
@@ -648,8 +655,197 @@ def cmd_gate(args):
         else:
             ok, why = len(verified) >= need, f"needs {need} session(s) with verified quotes, has {len(verified)}"
         results.append({"id": p.get("id"), "kind": p.get("kind"), "pass": ok,
-                        "verified_sessions": sorted(verified), "reason": None if ok else why, "rejected": rejected})
+                        "verified_sessions": sorted(verified), "reason": None if ok else why, "rejected": rejected,
+                        "quotes": quotes})
+    return results
+
+
+def cmd_gate(args):
+    with open(args.proposals, encoding="utf-8") as f:
+        proposals = json.load(f).get("proposals", [])
+    results = run_gate(proposals, args.min_sessions)
+    for r in results:
+        del r["quotes"]
     json.dump({"min_sessions": args.min_sessions, "results": results}, sys.stdout, indent=2, ensure_ascii=False)
+    print()
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def planned_changes(p, project):
+    """(changes, None): every file accepting `p` edits, or (None, why) when it cannot be done
+    as written. `p` has passed the gate, so its scope and target are allowed."""
+    kind, scope = p.get("kind"), p.get("scope")
+    old = "" if kind == "add" else p.get("old") or ""
+    new = "" if kind == "remove" else p.get("text") or ""
+    if kind not in ("add", "rewrite", "remove"):
+        return None, "kind must be add, rewrite, or remove"
+    if kind != "remove" and not new.strip():
+        return None, f"{kind} needs text"
+    if kind != "add" and not old.strip():
+        return None, f"{kind} needs old: the exact line(s) it replaces"
+    target = os.path.realpath(os.path.expanduser(p["target"]))
+    if scope == "user":
+        files = user_files()
+    elif scope == "project":
+        files = [os.path.expanduser(f) for f in memory_files(project, user=False)["write_to"]]
+    else:
+        files = [target]
+    if target not in [os.path.realpath(f) for f in files]:  # another file the scope allows
+        files = [target] if kind == "add" else [*files, target]
+    files = [f for f in files if (new not in read_text(f) if kind == "add" else old in read_text(f))]
+    if not files:
+        return None, "every file already says it" if kind == "add" else "old text is not in the file(s) it would change"
+    changes = [{"file": f, "old": old, "new": new} for f in files]
+    if kind != "remove" and any(os.path.basename(f) == "AGENTS.local.md" for f in files):
+        pointer = codex_global(codex_dir())
+        if "AGENTS.local.md" not in read_text(pointer):
+            changes.append({"file": pointer, "old": "", "new": POINTER})
+    return changes, None
+
+
+def described(change, p, project):
+    """`change` as the page shows it: the flags to weigh and the file's size before and after."""
+    path, old, new = change["file"], change["old"], change["new"]
+    exists = os.path.isfile(path)
+    size = os.path.getsize(path) if exists else 0
+    after = size + len(new.encode()) - len(old.encode()) + (1 if not old else 0 if new else -1)
+    flags = [] if exists else ["creates this file"]
+    if p.get("scope") == "project" and project and inside(path, project):
+        if not read_config().get("localMode", True):
+            flags.append("shared with the repository")
+        elif not ignored(path):
+            flags.append("not git-ignored")
+    return {"file": shown(path), "old": old, "new": new, "flags": flags, "size": f"{size} → {max(after, 0)} bytes"}
+
+
+def review_items(data, min_sessions):
+    """(items the user decides on, proposals held back with the reason). `proposals` go through
+    the gate; `entries` are saved learnings the user approved before, shown as given."""
+    proposals, items, held = data.get("proposals") or [], [], []
+    for p, r in zip(proposals, run_gate(proposals, min_sessions) if proposals else []):
+        project = p.get("project") and git_root(os.path.expanduser(p["project"]))
+        changes, why = planned_changes(p, project) if r["pass"] else (None, r["reason"])
+        heading = f"{p.get('kind')} · {p.get('scope')}" + (f" · {p['skill']}" if p.get("scope") == "skill" else "")
+        if why:
+            held.append({"id": p.get("id"), "heading": heading, "text": p.get("text") or "", "reason": why})
+            continue
+        warning = p.get("scope") == "skill" and skills(project)[p["skill"]].get("warning")
+        items.append({
+            "id": p.get("id"), "heading": heading,
+            "badges": ["single session" if min_sessions == 1 else f"{len(r['verified_sessions'])} sessions"],
+            "warnings": [warning] if warning else [],
+            "changes": [described(c, p, project) for c in changes], "quotes": r["quotes"],
+            "choices": ["accept", "reject"], "default": "reject", "suggest": "accept"})
+    for e in data.get("entries") or []:
+        if not (isinstance(e.get("choices"), list) and e.get("default") in e["choices"]):
+            raise SystemExit(f"review: entry {e.get('id')!r} needs `choices` and a `default` among them")
+        items.append({k: e.get(k) for k in ("id", "heading", "badges", "warnings", "text", "choices", "default",
+                                            "suggest")})
+    ids = [i["id"] for i in items]
+    if not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
+        raise SystemExit(f"review: every item needs its own `id`, got {ids}")
+    return items, held
+
+
+def serve_review(page, stem, timeout, open_browser):
+    """Show `page` on a one-off local server until the user submits; returns their choice per
+    item. Approvals lead to file edits, so only this run's page may send them: the server
+    listens on loopback, the URL holds a random token, and Host and Origin must be its own."""
+    token = secrets.token_urlsafe(16)
+    allowed = {i["id"]: i["choices"] for i in page["items"]}
+    chosen = {}
+    with open(REVIEW_PAGE, "rb") as f:
+        html = f.read()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        timeout = 30
+
+        def log_message(self, *args):
+            pass
+
+        def reply(self, code, body=b"", kind="text/plain"):
+            self.send_response(code)
+            for name, value in (
+                    ("Content-Type", f"{kind}; charset=utf-8"), ("Content-Length", str(len(body))),
+                    ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"),
+                    ("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; "
+                                                "style-src 'unsafe-inline'; connect-src 'self'")):
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.headers.get("Host") != host:
+                return self.reply(403)
+            if self.path == f"/{token}/":
+                return self.reply(200, html, "text/html")
+            if self.path == f"/{token}/data":
+                return self.reply(200, json.dumps(page).encode(), "application/json")
+            self.reply(404)
+
+        def do_POST(self):
+            got = (self.headers.get("Host"), self.headers.get("Origin"), self.path)
+            if got != (host, f"http://{host}", f"/{token}/submit"):
+                return self.reply(403)
+            try:
+                sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["choices"]
+                valid = all(choice in allowed[i] for i, choice in sent.items())
+            except (ValueError, KeyError, TypeError, AttributeError):
+                valid = False
+            if not valid:
+                return self.reply(400)
+            chosen.update({i["id"]: sent.get(i["id"], i["default"]) for i in page["items"]})
+            self.reply(200)
+            # shutdown() waits for serve_forever to return, so it cannot run on this thread.
+            threading.Thread(target=server.shutdown).start()
+
+    try:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    except OSError as e:
+        raise SystemExit(f"review: cannot serve on 127.0.0.1 ({e}); run it outside the sandbox, or review in chat")
+    host = f"127.0.0.1:{server.server_address[1]}"
+    url = f"http://{host}/{token}/"
+    with open(stem + ".url", "w", encoding="utf-8") as f:
+        f.write(url + "\n")
+    print(f"review: {url}", file=sys.stderr, flush=True)
+    if open_browser and not webbrowser.open(url):
+        print("review: no browser opened; give the user that address", file=sys.stderr, flush=True)
+    timer = threading.Timer(timeout, server.shutdown)
+    timer.daemon = True
+    timer.start()
+    server.serve_forever()
+    timer.cancel()
+    server.server_close()
+    if not chosen:
+        raise SystemExit(f"review: nothing submitted within {timeout}s, so nothing is accepted")
+    return chosen
+
+
+def cmd_review(args):
+    with open(args.items, encoding="utf-8") as f:
+        data = json.load(f)
+    stem = os.path.splitext(os.path.abspath(args.items))[0]
+    decisions = stem + ".decisions.json"
+    for stale in (decisions, stem + ".url"):  # an earlier run's answers must never be applied again
+        if os.path.exists(stale):
+            os.remove(stale)
+    items, held = review_items(data, args.min_sessions)
+    page = {"title": data.get("title") or "retro", "items": items, "held": held}
+    choices = serve_review(page, stem, args.timeout, not args.no_open) if items else {}
+    result = {"choices": choices,
+              "changes": {i["id"]: [{k: c[k] for k in ("file", "old", "new")} for c in i["changes"]]
+                          for i in items if choices[i["id"]] == "accept" and i.get("changes")},
+              "held": [{"id": h["id"], "reason": h["reason"]} for h in held]}
+    with open(decisions, "w", encoding="utf-8") as f:
+        json.dump(result, f, indent=2, ensure_ascii=False)
+    json.dump(result, sys.stdout, indent=2, ensure_ascii=False)
     print()
 
 
@@ -665,10 +861,15 @@ def main():
     g = sub.add_parser("gate", help="verify quotes and count distinct sessions per proposal")
     g.add_argument("proposals")
     g.add_argument("--min-sessions", type=int, default=2)
+    r = sub.add_parser("review", help="show proposals or learnings on a local page and wait for the user's choices")
+    r.add_argument("items")
+    r.add_argument("--min-sessions", type=int, default=2)
+    r.add_argument("--timeout", type=int, default=86400, help="seconds to wait for a submit")
+    r.add_argument("--no-open", action="store_true", help="do not open a browser")
     m = sub.add_parser("files", help="list target and read-only context memory files")
     m.add_argument("--root", required=True)
     args = ap.parse_args()
-    {"prepare": cmd_prepare, "gate": cmd_gate, "files": cmd_files}[args.cmd](args)
+    {"prepare": cmd_prepare, "gate": cmd_gate, "review": cmd_review, "files": cmd_files}[args.cmd](args)
 
 
 if __name__ == "__main__":

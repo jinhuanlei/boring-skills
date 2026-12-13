@@ -4,6 +4,7 @@ metadata:
   files:
     - SKILL.md
     - agents/
+    - assets/
     - references/
     - scripts/
 description: Retrospective over Claude Code and Codex sessions (this one, or a batch from the last N days) that proposes small, quote-backed edits to the project and user memory files and to skills the user owns. A batch ends with a review of the auto-learnings entries. Type /retro or /retro batch in Claude Code, $retro or $retro batch in Codex.
@@ -57,10 +58,9 @@ A lesson's `scope` picks where it lands:
     read: a `violated` line there becomes an `add` of sharper wording to `write_to`, and a
     `harmful` one is reported as a note.
   - false: the project's shared `CLAUDE.md` and `AGENTS.md`, which get committed.
-- Codex loads `AGENTS.local.md` only when told to. When a proposal writes one and the Codex
-  file in `user_write_to` does not mention `AGENTS.local.md`, add this line to that file,
-  shown in review with the proposal: `If the repository root has AGENTS.local.md, read it
-  before working.`
+- Codex loads `AGENTS.local.md` only when told to. When a proposal writes one and Codex's
+  global file does not mention it, the review page adds the line that does to that
+  proposal's changes.
 
 - **`skill` scope**: a file under the skill's `path`, from `skills` in the manifest (`user`
   and each project), when the skill is `editable`. `path` is the real path, so the edit
@@ -107,10 +107,12 @@ entries is dropped; step 8 reviews the entries as they are.
    - `skill`: the skill name, for `skill` scope only.
    - `text`: the exact line or lines, one rule per line, written the way the target file
      already writes.
+   - `old`: for `rewrite` and `remove`, the line or lines being replaced, copied exactly
+     from the file.
    - `evidence`: every supporting `{session, quote, class}` from the findings, unedited.
    Rank by how many sessions each cluster spans.
 5. **Gate.** Write `{"proposals": [{"id", "kind", "scope", "target", "project", "skill",
-   "text", "evidence"}]}` to `<manifest out>/proposals.json` and run
+   "old", "text", "evidence"}]}` to `<manifest out>/proposals.json` and run
    `retro.py gate <that file> --min-sessions 2`. The script rejects a quote it cannot find,
    evidence for a `project` proposal from another project's session, evidence for a
    `skill` proposal from a session that never used the skill, and any target outside its
@@ -118,27 +120,56 @@ entries is dropped; step 8 reviews the entries as they are.
    skill's folder. A proposal with `"pass": false` is held: list it with the
    script's reason and leave it out of the review. Done when every proposal shown to the
    user has `"pass": true`.
-6. **Review.** For each passing proposal show its id, every file it will change (and
-   "creates this file" for one that does not exist yet, "not git-ignored" for one in the
-   project's `not_ignored`, "shared with the repository" for a project file when
-   `local_mode` is false), the diff, the count of
-   `verified_sessions`, and one or
-   two quotes with their session id and date. Show each target's size before and after
-   (`wc -c`). When the proposal's skill has a `warning`, show it with that proposal. Ask
-   the user to reply with the ids to accept; every id not named is rejected.
-7. **Apply.** Edit the files shown in review with the accepted proposals only. They are
-   the routing decision: write them directly, with no other memory skill in between. Before
-   writing a file in a project's `not_ignored`, add its name to the file that
-   `git rev-parse --git-path info/exclude` names there; `.gitignore` is committed, so leave
-   it. Report what was written where and what was held.
+6. **Review.** Run `retro.py review <manifest out>/proposals.json --min-sessions 2`. It
+   gates the proposals again, opens a page in the user's browser showing each passing one
+   (files, diff, sizes, quotes) and each held one, and exits when the user submits. Wait
+   for that exit:
+   - **Claude Code:** start it with `run_in_background` and end your turn. You are
+     re-invoked when it exits.
+   - **Codex:** the sandbox blocks the local port, so ask for approval to run it outside
+     the sandbox, and keep waiting on the running command until it exits.
+
+   While it waits, tell the user the address (the `review:` line in its output) and how
+   many proposals are up. The findings stay on the page. Submitting is the user's act
+   alone: never open that address or send to it yourself.
+
+   The exit only means the page is done; the user's answer is in the command's output. If
+   they answer in chat while the page is still open, stop the command and use that answer.
+
+   When the page cannot be used (no browser, a remote machine, the port refused, or the
+   wait timed out), review in chat instead: show each passing proposal's files, diff and
+   one or two quotes, and ask for the ids to accept. Every id not named is rejected.
+7. **Apply.** The output of a `review` that exited 0 (also `proposals.decisions.json`) is
+   the user's answer: they pressed Submit on the page. It holds `changes` for the accepted
+   ids only, and `held` with each reason. Make exactly those edits, without asking again
+   in chat: in each `file`, replace `old` with `new`; an empty `old` adds `new` where the
+   file keeps such rules, creating the file when missing. They are the routing decision:
+   write them directly, with no other memory skill in between. Before writing a file in a
+   project's `not_ignored`, add its name to the file that `git rev-parse --git-path
+   info/exclude` names there; `.gitignore` is committed, so leave it. Report what was
+   written where and what was held.
 8. **Review learnings.** Run this last, also when no proposal passed. Take every
    `.learnings/` file in the manifest's `context` lists (`user` and each project), and
    skip the step when none of them holds an entry. Invoke the `auto-learnings` skill with
    `review my learnings` and run its review over those files, each project's from that
-   project's folder. A global entry the user promotes goes to every `user_write_to` file,
-   and a project entry to that project's `write_to` files, kept out of git as in step 7.
-   The user approved these entries when they were saved, so they need no
-   session quotes and no gate. When the skill is not installed, name the files and stop.
+   project's folder. Its report goes on the review page in place of the chat table: write
+   `<manifest out>/learnings.json` as `{"title": "Learnings review", "entries": [...]}`,
+   one entry per learning:
+
+   ```json
+   {"id": "L1", "heading": "global store", "text": "<the rule in full>\n\nSuggested: <action, new wording, destination>",
+    "badges": ["<verdict>"], "warnings": ["<evidence, or that the target is committed>"],
+    "choices": ["keep", "rewrite", "move", "promote", "on-demand", "delete"],
+    "default": "keep", "suggest": "<one of the choices>"}
+   ```
+
+   Run `retro.py review` on that file and wait as in step 6, then apply each entry in its
+   `choices` output as the auto-learnings review says, without asking again. When a pick
+   other than `suggest` needs a new wording or a destination, ask in chat for just that. A
+   global entry the user promotes goes to every `user_write_to` file, and a project entry
+   to that project's `write_to` files, kept out of git as in step 7. The user approved
+   these entries when they were saved, so they need no session quotes and no gate. When
+   the skill is not installed, name the files and stop.
 
 ## Current-session steps
 
@@ -150,10 +181,10 @@ The batch steps with five changes:
 - **Analyze**: grade this conversation yourself against
   [`references/analyze.md`](references/analyze.md), quoting only what was said before
   `/retro` was typed, with `current` as the session id.
-- **Gate** runs with `--min-sessions 1`. The script resolves `current` to the session
-  that loaded this skill.
-- **Review** marks every proposal "single session", since one session cannot show that a
-  lesson recurs.
+- **Gate** runs with `--min-sessions 1`, with `proposals.json` in a new temporary
+  directory. The script resolves `current` to the session that loaded this skill.
+- **Review** takes `--min-sessions 1` too, which marks every proposal "single session",
+  since one session cannot show that a lesson recurs.
 - **Review learnings** is skipped: step 8 belongs to the batch.
 
 ## Limits
