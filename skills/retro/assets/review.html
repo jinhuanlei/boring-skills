@@ -12,61 +12,107 @@
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #f7f6f2; --ink: #1d1c19; --mute: #66625a; --line: #dbd7ce; --chosen: #edf3ea;
+    --bg: #f7f6f2; --ink: #1d1c19; --mute: #66625a; --line: #dbd7ce; --quiet: #e8e4db; --chosen: #edf3ea;
     --add-bg: #e3f2df; --add-ink: #155220; --del-bg: #fae5e2; --del-ink: #86190f; --warn: #7d5200;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #161614; --ink: #e9e7e1; --mute: #a29e94; --line: #35342f; --chosen: #1b231a;
+      --bg: #161614; --ink: #e9e7e1; --mute: #a29e94; --line: #35342f; --quiet: #2e2d28; --chosen: #1b231a;
       --add-bg: #17311c; --add-ink: #abe6b2; --del-bg: #3b1c18; --del-ink: #f4b5ac; --warn: #e5b55c;
     }
   }
   * { box-sizing: border-box; }
+  html { scroll-padding: 8px 0 110px; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
-  main { max-width: 880px; margin: 0 auto; padding: 24px 16px 110px; }
+  .layout { max-width: 880px; margin: 0 auto; }
+  main { padding: 24px 16px 120px; min-width: 0; }
   h1 { font-size: 22px; margin: 0; }
-  h2 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
-  h3 { font-size: 13px; margin: 14px 0 4px; font-weight: 600; }
+  h2 { font-size: 15px; margin: 0; overflow-wrap: anywhere; }
+  p { margin: 6px 0 0; }
+  a { color: inherit; }
   .mute { color: var(--mute); }
   .small { font-size: 13px; }
-  .item { border-top: 1px solid var(--line); padding: 18px 12px; }
-  .item[data-changed] { background: var(--chosen); }
-  .head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
-  .tags { display: flex; flex-wrap: wrap; gap: 6px 12px; }
   .warn { color: var(--warn); }
-  .choices { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
-  .choices input { position: absolute; opacity: 0; }
-  .choices span {
-    display: block; padding: 5px 14px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
-    text-transform: capitalize; background: var(--bg);
+
+  /* The jump list: only where there is room beside the column. */
+  nav { display: none; }
+  @media (min-width: 1160px) {
+    .layout.indexed { max-width: 1136px; display: grid; grid-template-columns: 240px minmax(0, 880px); gap: 16px; }
+    .indexed nav {
+      display: block; position: sticky; top: 0; align-self: start; max-height: calc(100vh - 62px);
+      overflow-y: auto; padding: 24px 0 16px 8px; font-size: 13px;
+    }
   }
-  .choices input:checked + span { background: var(--ink); border-color: var(--ink); color: var(--bg); }
-  .choices input:focus-visible + span, button:focus-visible, summary:focus-visible { outline: 2px solid var(--add-ink); outline-offset: 2px; }
+  nav a { display: block; padding: 6px 8px; border-radius: 6px; text-decoration: none; }
+  nav a:hover { background: var(--quiet); }
+  nav a[data-changed] { background: var(--chosen); }
+  nav .row { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
+  nav .row span { font-weight: 400; color: var(--mute); }
+  nav a[data-changed] .row span { color: var(--ink); font-weight: 600; }
+  nav .snip { display: block; line-height: 1.4; max-height: 2.8em; overflow: hidden; color: var(--mute); overflow-wrap: anywhere; }
+
+  .item { border-top: 1px solid var(--line); padding: 14px 12px; }
+  .item[data-changed] { background: var(--chosen); }
+  .item:focus { outline: none; }
+  .item:target { box-shadow: inset 0 0 0 1px var(--mute); }
+  .head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+  .tags { display: flex; flex-wrap: wrap; gap: 0 12px; }
+  .choices { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+  .choices label { position: relative; }
+  .choices input { position: absolute; opacity: 0; }
+  .choices span { display: block; padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+  .choices span::first-letter { text-transform: uppercase; }
+  .choices small { font-size: 11px; margin-left: 6px; opacity: .75; }
+  .choices input:checked + span { background: var(--ink); border-color: var(--ink); color: var(--bg); font-weight: 600; }
+  /* Still on the default: marked, but quiet, so what you changed stands out. */
+  .choices [data-default] input:checked + span { background: var(--quiet); border-color: var(--mute); color: var(--ink); font-weight: 400; }
+  .choices input:focus-visible + span, button:focus-visible, summary:focus-visible, a:focus-visible {
+    outline: 2px solid var(--add-ink); outline-offset: 2px;
+  }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+  .text { white-space: pre-wrap; overflow-wrap: anywhere; }
   pre, .path { font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
-  pre { margin: 0; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .path { overflow-wrap: anywhere; }
+  pre { position: relative; margin: 8px 0 0; padding: 7px 10px 7px 28px; border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre + pre { margin-top: 2px; }
+  pre::before { position: absolute; left: 10px; font-weight: 700; }
   .add { background: var(--add-bg); color: var(--add-ink); }
+  .add::before { content: "+"; }
   .del { background: var(--del-bg); color: var(--del-ink); }
-  blockquote { margin: 8px 0 0; padding: 0; }
+  .del::before { content: "\2212"; }
+  .files { list-style: none; margin: 4px 0 0; padding: 0; }
+  .files li { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; }
+  .path { overflow-wrap: anywhere; }
+  blockquote { margin: 10px 0 0; padding: 0; }
   blockquote p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  summary { cursor: pointer; margin-top: 8px; }
+  summary { cursor: pointer; margin-top: 6px; width: fit-content; }
+
   .bar {
     position: fixed; inset: auto 0 0 0; background: var(--bg); border-top: 1px solid var(--line);
     display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: center; padding: 12px 16px;
   }
+  .bar[hidden] { display: none; }
   button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
   button.primary { background: var(--ink); border-color: var(--ink); color: var(--bg); font-weight: 600; }
   button:disabled, input:disabled + span { cursor: default; opacity: .55; }
+  @media (max-width: 559px) {
+    .bar { gap: 6px 8px; padding: 8px 12px 10px; }
+    #status { flex-basis: 100%; text-align: center; }
+    button { padding: 7px 8px; font-size: 14px; }
+    #submit { flex: 1; }
+  }
 </style>
 </head>
 <body>
-<main>
-  <h1 id="title">retro review</h1>
-  <p class="mute" id="summary">Loading...</p>
-  <div id="items"></div>
-  <section id="held"></section>
-</main>
+<div class="layout" id="layout">
+  <nav id="index" aria-label="Jump to an item"></nav>
+  <main>
+    <h1 id="title">retro review</h1>
+    <p class="mute" id="summary">Loading...</p>
+    <div id="items"></div>
+    <section id="held"></section>
+  </main>
+</div>
 <div class="bar" id="bar" hidden>
   <span id="status" role="status"></span>
   <button type="button" id="all"></button>
@@ -81,46 +127,70 @@ const $ = id => document.getElementById(id);
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
   for (const [name, value] of Object.entries(attrs || {})) node.setAttribute(name, value);
-  node.append(...children.filter(child => child || child === 0));
+  node.append(...children.flat().filter(child => child || child === 0));
   return node;
 }
 
-const diff = (text, cls, mark) =>
-  text && el("pre", {class: cls}, text.replace(/\n$/, "").split("\n").map(line => mark + line).join("\n"));
+const diff = (text, cls, label) =>
+  text && el("pre", {class: cls}, el("span", {class: "sr"}, `${label}: `), text.replace(/\n$/, ""));
 
 const quote = q => el("blockquote", {},
-  el("p", {}, `"${q.quote}"`),
-  el("div", {class: "small mute"}, [q.session, q.date, q.class].filter(Boolean).join(" · ")));
+  el("p", {}, `“${q.quote}”`),
+  el("div", {class: "small mute", title: q.session},
+    [q.date, q.class, q.session && `session ${q.session.slice(0, 8)}`].filter(Boolean).join(" · ")));
 
-function choiceGroup(item) {
-  const group = el("fieldset", {class: "choices"}, el("legend", {class: "sr"}, `Decision for ${item.id}`));
-  for (const choice of item.choices) {
-    const input = el("input", {type: "radio", name: item.id, value: choice});
-    input.defaultChecked = input.checked = choice === item.default;
-    group.append(el("label", {}, input, el("span", {}, choice)));
+// The same edit usually goes to several files: show it once, with the files under it.
+function edits(changes) {
+  const groups = new Map();
+  for (const change of changes) {
+    const key = JSON.stringify([change.old, change.new]);
+    groups.set(key, [...(groups.get(key) || []), change]);
   }
-  return group;
+  return [...groups.values()].map(same => [
+    diff(same[0].old, "del", "Removes"),
+    diff(same[0].new, "add", "Adds"),
+    el("ul", {class: "files small"}, same.map(change => el("li", {},
+      el("span", {class: "path"}, change.file),
+      (change.flags || []).map(text => el("span", {class: "warn"}, text)),
+      el("span", {class: "mute"}, change.size)))),
+  ]).flat();
 }
 
-function render(item) {
+function choiceGroup(item, mark) {
+  return el("fieldset", {class: "choices"},
+    el("legend", {class: "sr"}, `Decision for ${item.id}`),
+    item.choices.map(choice => {
+      const input = el("input", {type: "radio", name: item.id, value: choice});
+      input.defaultChecked = input.checked = choice === item.default;
+      return el("label", choice === item.default ? {"data-default": ""} : {}, input,
+        el("span", {}, choice, mark && choice === item.suggest && el("small", {}, "suggested")));
+    }));
+}
+
+function render(item, mark) {
   const quotes = item.quotes || [];
-  return el("article", {class: "item", "data-id": item.id},
-    el("div", {class: "head"}, el("h2", {}, `${item.id} · ${item.heading || ""}`), choiceGroup(item)),
-    el("div", {class: "tags small"},
-      ...(item.badges || []).map(text => el("span", {class: "mute"}, text)),
-      ...(item.warnings || []).map(text => el("span", {class: "warn"}, text))),
-    item.text && el("pre", {}, item.text),
-    ...(item.changes || []).flatMap(change => [
-      el("h3", {class: "path"}, change.file),
-      el("div", {class: "tags small"},
-        el("span", {class: "mute"}, change.size),
-        ...(change.flags || []).map(text => el("span", {class: "warn"}, text))),
-      diff(change.old, "del", "- "),
-      diff(change.new, "add", "+ "),
-    ]),
-    quotes.length && el("h3", {}, "Evidence"),
-    ...quotes.slice(0, 2).map(quote),
-    quotes.length > 2 && el("details", {}, el("summary", {}, `${quotes.length - 2} more`), ...quotes.slice(2).map(quote)));
+  return el("article", {class: "item", id: `item-${item.id}`, "data-id": item.id, tabindex: "-1"},
+    el("div", {class: "head"},
+      el("div", {},
+        el("h2", {}, `${item.id} · ${item.heading || ""}`),
+        el("div", {class: "tags small"},
+          (item.badges || []).map(text => el("span", {class: "mute"}, text)),
+          (item.warnings || []).map(text => el("span", {class: "warn"}, text)))),
+      choiceGroup(item, mark)),
+    item.text && el("p", {class: "text"}, item.text),
+    edits(item.changes || []),
+    quotes.length > 0 && quote(quotes[0]),
+    quotes.length > 1 && el("details", {class: "small"},
+      el("summary", {}, `${quotes.length - 1} more ${quotes.length > 2 ? "quotes" : "quote"}`),
+      quotes.slice(1).map(quote)));
+}
+
+function jumpLink(item) {
+  const change = (item.changes || [])[0];
+  const snippet = change ? change.new || change.old : item.text || "";
+  return el("a", {href: `#item-${item.id}`, "data-for": item.id},
+    el("div", {class: "row"}, item.id, el("span", {})),
+    el("div", {class: "snip"}, snippet.replace(/^-\s+(\[[\d-]+\]\s+(\([^)]*\)\s+)?)?/, "")));
 }
 
 async function main() {
@@ -131,47 +201,62 @@ async function main() {
   const chosen = item => document.querySelector(`input[name="${CSS.escape(item.id)}"]:checked`).value;
 
   $("title").textContent = document.title = title;
-  $("summary").textContent = `${items.length} to decide` + (held.length ? `, ${held.length} held back` : "") +
-    ". Nothing changes until you submit.";
-  $("items").append(...items.map(render));
-  if (held.length) $("held").append(
-    el("h2", {}, "Held back"),
-    ...held.map(h => el("article", {class: "item"},
-      el("h2", {}, `${h.id} · ${h.heading}`),
-      el("div", {class: "small warn"}, h.reason),
-      h.text && el("pre", {}, h.text))));
+  $("summary").textContent = (proposals ? `${items.length} proposed, each starts on Reject` : `${items.length} saved, each starts on Keep`) +
+    ". Nothing changes until you submit. ";
+  $("items").append(...items.map(item => render(item, !proposals)));
+  if (held.length) {
+    $("summary").append(el("a", {href: "#held"}, `${held.length} held back`));
+    $("held").append(
+      el("h2", {}, "Held back: cannot be accepted"),
+      ...held.map(h => el("article", {class: "item"},
+        el("h2", {}, `${h.id} · ${h.heading}`),
+        el("div", {class: "small warn"}, h.reason),
+        h.text && el("p", {class: "text"}, h.text))));
+  }
+  if (items.length > 3) {
+    $("index").append(...items.map(jumpLink));
+    if (held.length) $("index").append(el("a", {href: "#held"}, `Held back (${held.length})`));
+    $("layout").classList.add("indexed");
+  }
 
+  let count = 0, sent = false;
   function refresh() {
-    let count = 0;
+    count = 0;
     for (const item of items) {
-      const changed = chosen(item) !== item.default;
+      const value = chosen(item), changed = value !== item.default;
       count += changed;
-      document.querySelector(`article[data-id="${CSS.escape(item.id)}"]`).toggleAttribute("data-changed", changed);
+      const link = document.querySelector(`a[data-for="${CSS.escape(item.id)}"]`);
+      for (const node of [$(`item-${item.id}`), link]) if (node) node.toggleAttribute("data-changed", changed);
+      if (link) link.querySelector("span").textContent = value;
     }
     $("status").textContent = `${count} of ${items.length} ${proposals ? "accepted" : "changed"}`;
   }
   const choose = pick => {
     for (const item of items) {
-      const input = document.querySelector(`input[name="${CSS.escape(item.id)}"][value="${CSS.escape(pick(item) || item.default)}"]`);
-      input.checked = true;
+      document.querySelector(`input[name="${CSS.escape(item.id)}"][value="${CSS.escape(pick(item) || item.default)}"]`).checked = true;
     }
     refresh();
   };
 
-  $("all").textContent = proposals ? "Accept all" : "Take all suggestions";
+  $("all").textContent = proposals ? "Accept all" : "Use suggestions";
   $("reset").textContent = proposals ? "Reject all" : "Keep all";
   $("all").onclick = () => choose(item => item.suggest);
   $("reset").onclick = () => choose(item => item.default);
   $("items").onchange = refresh;
+  // A reload would silently drop every choice made so far.
+  addEventListener("beforeunload", event => { if (count && !sent) event.preventDefault(); });
   $("submit").onclick = async () => {
     const controls = document.querySelectorAll("button, input");
     const choices = Object.fromEntries(items.map(item => [item.id, chosen(item)]));
     controls.forEach(c => c.disabled = true);
     $("status").textContent = "Sending...";
     try {
-      const sent = await fetch("submit", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({choices})});
-      if (!sent.ok) throw new Error(sent.status);
-      $("status").textContent = "Sent. Your session applies your choices. You can close this tab.";
+      const response = await fetch("submit", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({choices})});
+      if (!response.ok) throw new Error(response.status);
+      sent = true;
+      for (const id of ["all", "reset", "submit"]) $(id).hidden = true;
+      $("status").textContent = (count ? `Sent: ${count} ${proposals ? "accepted" : "changed"}. Your session applies them now.`
+        : "Sent: nothing to change.") + " You can close this tab.";
     } catch (error) {
       controls.forEach(c => c.disabled = false);
       $("status").textContent = `Not sent (${error.message}). If this repeats, review in your session instead.`;

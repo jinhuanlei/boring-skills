@@ -732,7 +732,9 @@ def review_items(data, min_sessions):
     for p, r in zip(proposals, run_gate(proposals, min_sessions) if proposals else []):
         project = p.get("project") and git_root(os.path.expanduser(p["project"]))
         changes, why = planned_changes(p, project) if r["pass"] else (None, r["reason"])
-        heading = f"{p.get('kind')} · {p.get('scope')}" + (f" · {p['skill']}" if p.get("scope") == "skill" else "")
+        where = {"user": "all projects", "project": os.path.basename(project or "") or "project",
+                 "skill": f"skill {p.get('skill')}"}.get(p.get("scope"), p.get("scope"))
+        heading = f"{str(p.get('kind')).capitalize()} · {where}"
         if why:
             held.append({"id": p.get("id"), "heading": heading, "text": p.get("text") or "", "reason": why})
             continue
