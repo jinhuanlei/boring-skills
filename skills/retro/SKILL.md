@@ -43,7 +43,8 @@ lessons are still written for every installed agent.
 A lesson's `scope` picks where it lands:
 
 - **`user` scope**: every file in `user_write_to`, the global instruction file of each
-  installed agent (Claude Code's `CLAUDE.md`, Codex's `AGENTS.md`). An `add` goes into each
+  installed agent (Claude Code's `CLAUDE.md`, Codex's `AGENTS.md`). Without Claude Code, or
+  when neither agent is found, the lists hold only `AGENTS` files. An `add` goes into each
   one that does not already say it; a `rewrite` or `remove` changes each one that holds the
   line. Set `target` to one of them.
 - **`project` scope**: every file in the `write_to` list of the session's own project, from

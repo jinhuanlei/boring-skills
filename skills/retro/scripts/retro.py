@@ -460,10 +460,13 @@ def only_import(path):
     return os.path.realpath(os.path.join(os.path.dirname(path), os.path.expanduser(lines[0][1:])))
 
 
+def codex_dir():
+    return os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex")
+
+
 def codex_home():
     """Codex's config folder, or None when Codex is not installed."""
-    home = os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex")
-    return home if os.path.isdir(home) else None
+    return codex_dir() if os.path.isdir(codex_dir()) else None
 
 
 def once(claude, codex):
@@ -493,12 +496,14 @@ def codex_memory_files(root):
 
 
 def user_files():
-    """The global instruction file of each installed agent: a user lesson goes to all of them."""
+    """The global instruction file of each installed agent: a user lesson goes to all of them.
+    Claude Code counts as installed once it has a `projects` folder here. Without it the lesson
+    goes to Codex's AGENTS.md, which is also the fallback when neither agent is found."""
     claude = os.path.join(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")), "CLAUDE.md")
+    if not project_dirs():
+        return [codex_global(codex_dir())]
     home = codex_home()
-    if not home:
-        return [claude]
-    return once(claude, codex_global(home))
+    return once(claude, codex_global(home)) if home else [claude]
 
 
 def ignored(path):
@@ -519,29 +524,35 @@ def memory_files(root, user=True):
         write = user_files()
         claude_md = os.path.join(claude_dir, "CLAUDE.md")
         # A Claude Code session loaded the Codex file only when Claude's own file hands over to it.
-        targets += [claude_md] if claude_md in write else [claude_md, *write]
+        if not project_dirs():
+            targets += write
+        else:
+            targets += [claude_md] if claude_md in write else [claude_md, *write]
         out["user_write_to"] = [shown(p) for p in write]
         context += sorted(glob.glob(os.path.join(claude_dir, "rules", "*.md")))
         context.append(os.path.expanduser("~/.learnings/global.md"))  # auto-learnings store
     if root:
-        # Project lessons stay in the user's own uncommitted file; the shared ones are only read.
         # localMode (default) keeps project lessons in the user's own uncommitted files and
         # only reads the shared ones. Codex does not load AGENTS.local.md by itself: SKILL.md
         # has the retro point its global file at it.
         local_mode = read_config().get("localMode", True)
         suffix = ".local.md" if local_mode else ".md"
         claude, agents = os.path.join(root, "CLAUDE" + suffix), os.path.join(root, "AGENTS" + suffix)
+        has_claude = bool(project_dirs())  # without Claude Code, no CLAUDE file is written
         has_agents = not local_mode and os.path.isfile(agents)
-        if has_agents and not os.path.isfile(claude):
+        if not has_claude or (has_agents and not os.path.isfile(claude)):
             write = [agents]
         else:
             write = once(claude, agents) if has_agents or codex_home() else [claude]
         shared = [os.path.join(root, n) for n in ("AGENTS.md", "CLAUDE.md")]
-        if local_mode:
+        if not has_claude:
+            targets += write
+        elif local_mode:
             targets += [claude] if claude in write else [claude, *write]
-            context += shared
         else:
             targets += [*shared, os.path.join(root, "CLAUDE.local.md")]
+        if local_mode:
+            context += shared
         context.append(os.path.join(root, "AGENTS.override.md"))  # Codex reads it over AGENTS.md
         context += sorted(glob.glob(os.path.join(root, ".claude", "rules", "*.md")))
         # Claude Code's per-project auto memory: its index loads into every session here.

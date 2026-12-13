@@ -57,6 +57,7 @@ Running from a parent folder that holds many repositories (such as `~/code`)? Us
 Each finding is about **you** (how you want any agent to work), **the project** (this codebase's conventions, commands, traps), or **a skill** the session used (its instructions were wrong or missed a case).
 
 - **You** go to the global instruction file of every agent you have installed: Claude Code's `~/.claude/CLAUDE.md`, and Codex's `~/.codex/AGENTS.md` when `~/.codex` (or `$CODEX_HOME`) exists. Codex reads `AGENTS.override.md` instead when that file has content, so the lesson goes there. If `CLAUDE.md` only imports the Codex file, or is the same file through a symlink, it is written once.
+- **Without Claude Code** (no `~/.claude/projects` folder), no `CLAUDE` file is written: your lessons go to `AGENTS.md` and project lessons to `AGENTS.local.md`, or `AGENTS.md` with `localMode` off. The same files are the fallback when neither agent is found.
 - **Project** goes where [`localMode`](#local-mode) says: by default to your own uncommitted files in the project. Name a different file during review to override.
 - Codex does not load `AGENTS.local.md` by itself. The first time one is written, the review also proposes one line for your global Codex file telling it to read that file. Codex follows it as an instruction, so loading is not guaranteed the way it is for `AGENTS.md`.
 - A root that is not a git repository (such as a folder of repos) is its own project. Its `CLAUDE.local.md` may load in the repos below it too, so treat that file as close to user scope.

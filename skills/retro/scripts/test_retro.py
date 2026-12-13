@@ -223,6 +223,28 @@ def test_user_lessons_reach_every_installed_agent(tmp):
         pass
 
 
+def test_machine_without_claude_code_gets_only_agents_files(tmp):
+    cfg, codex, repo = (os.path.join(os.path.realpath(tmp), n) for n in ("claude", "codex", "repo"))
+    os.makedirs(cfg)  # a config folder with no sessions, as a skill installer can leave it
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    os.environ.update(HOME=tmp, CLAUDE_CONFIG_DIR=cfg, CODEX_HOME=codex)
+    agents = os.path.join(codex, "AGENTS.md")
+    assert retro.user_files() == [agents], "AGENTS.md is the fallback even when Codex has no folder yet"
+    os.makedirs(codex)
+    for f in (os.path.join(cfg, "CLAUDE.md"), os.path.join(repo, "CLAUDE.md"), os.path.join(repo, "CLAUDE.local.md")):
+        open(f, "w").write("- stale\n")
+    assert retro.user_files() == [agents]
+    names = lambda: [os.path.basename(p) for p in retro.memory_files(repo, user=False)["write_to"]]
+    blocked = lambda n: retro.target_blocked({"scope": "project", "target": os.path.join(repo, n)}, repo)
+    assert names() == ["AGENTS.local.md"] and not blocked("AGENTS.local.md")
+    assert blocked("CLAUDE.local.md") and blocked("CLAUDE.md")
+    os.makedirs(os.path.join(tmp, ".config", "retro"))
+    json.dump({"localMode": False}, open(os.path.join(tmp, ".config", "retro", "config.json"), "w"))
+    assert names() == ["AGENTS.md"] and not blocked("AGENTS.md")
+    assert blocked("CLAUDE.local.md") and blocked("CLAUDE.md")
+    del os.environ["CODEX_HOME"]
+
+
 def item(payload, kind="response_item"):
     return json.dumps({"type": kind, "timestamp": "2026-12-01T00:00:00Z", "payload": payload})
 
@@ -417,6 +439,8 @@ if __name__ == "__main__":
         test_routes_sessions_by_their_own_repository(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_user_lessons_reach_every_installed_agent(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_machine_without_claude_code_gets_only_agents_files(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_reads_codex_sessions(tmp)
     with tempfile.TemporaryDirectory() as tmp:
