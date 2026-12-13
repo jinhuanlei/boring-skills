@@ -124,9 +124,10 @@ entries is dropped; step 8 reviews the entries as they are.
    script's reason and leave it out of the review. Done when every proposal shown to the
    user has `"pass": true`.
 6. **Review.** Run `retro.py review <manifest out>/proposals.json --min-sessions 2`. It
-   gates the proposals again and opens a page in the user's browser: one card per passing
-   proposal (what went wrong, the rule, the file, the quotes), with the held ones folded
-   below. It exits when the user submits. Wait for that exit:
+   gates the proposals again and opens a page in the user's browser that shows one passing
+   proposal at a time (what went wrong, each file, its text now and after, the quotes),
+   then a last step listing every choice and the held ones. It exits when the user
+   submits. Wait for that exit:
    - **Claude Code:** start it with `run_in_background` and end your turn. You are
      re-invoked when it exits.
    - **Codex:** the sandbox blocks the local port, so ask for approval to run it outside
@@ -160,27 +161,36 @@ entries is dropped; step 8 reviews the entries as they are.
    `review my learnings` and run its review over those files, each project's from that
    project's folder. Its report goes on the review page in place of the chat table: write
    `<manifest out>/learnings.json` as `{"title": "Learnings review", "entries": [...]}`,
-   one entry per learning:
+   one entry per learning, every one of them, in store order:
 
    ```json
-   {"id": "L1", "heading": "Saved for every project", "text": "<the rule in full>",
-    "why": "<what the check found, with the new wording or destination you suggest>",
-    "warnings": ["<that the target is committed to git, when it is>"],
-    "choices": ["keep", "rewrite", "move", "promote", "on-demand", "delete"],
-    "default": "keep", "suggest": "<one of the choices>"}
+   {"id": "L1", "heading": "Saved for every project", "file": "~/.learnings/global.md",
+    "text": "<the entry exactly as in the file>", "why": "<what the check found>",
+    "warnings": ["<that a target is committed to git, when it is>"],
+    "edits": {"keep": [],
+              "rewrite": [{"file": "~/.learnings/global.md", "old": "<the entry>", "new": "<the entry reworded>"}],
+              "delete": [{"file": "~/.learnings/global.md", "old": "<the entry>\n", "new": ""}]},
+    "default": "keep", "suggest": "rewrite"}
    ```
 
-   `why` follows the same plain-words rule as a proposal's. An entry whose `suggest` is
-   `keep` is folded away on the page, so suggest something else whenever the check found a
-   problem.
+   `edits` holds each choice you offer with the exact edits it makes, so the page shows
+   the file and its text before and after: `keep` (always, no edits), `rewrite` (only with
+   wording you stand behind), `move` (to the other store), `promote` (a global entry into
+   every `user_write_to` file, a project entry into that project's `write_to` files),
+   `on-demand` (a detail file, and a one-line pointer in place of the entry), and
+   `delete`. A move is one edit removing the entry and one adding it in the target's own
+   format. Copy `old` exactly from the file, with the entry's last newline when it goes;
+   the script refuses text the file does not have. `why` follows a proposal's plain-words
+   rule and holds only the reason: the new wording lives in the edit. `suggest` is the
+   choice the check supports, `keep` when it found nothing.
 
-   Run `retro.py review` on that file and wait as in step 6, then apply each entry in its
-   `choices` output as the auto-learnings review says, without asking again. When a pick
-   other than `suggest` needs a new wording or a destination, ask in chat for just that. A
-   global entry the user promotes goes to every `user_write_to` file, and a project entry
-   to that project's `write_to` files, kept out of git as in step 7. The user approved
-   these entries when they were saved, so they need no session quotes and no gate. When
-   the skill is not installed, name the files and stop.
+   Run `retro.py review` on that file and wait as in step 6. Its output holds `changes`
+   for each entry the user changed, checked again against the files at Submit, and
+   `held` for those the files no longer fit. Apply exactly those edits as in step 7,
+   without asking again, keep project files out of git as in step 7, then record the
+   check as the auto-learnings review says. The user approved these entries when they
+   were saved, so they need no session quotes and no gate. When the skill is not
+   installed, name the files and stop.
 
 ## Current-session steps
 

@@ -82,7 +82,7 @@ Everything else that loads into a session is read as **context** and never edite
 
 ### Learnings review
 
-A batch ends by listing every entry in your learnings stores, if you use auto-learnings. You choose per entry: keep, rewrite, move between global and project, promote to an instruction file (your global ones for a global entry, the project's files for a project entry), move to an on-demand file, or delete. Entries you do not name stay as they are. You approved these entries when they were saved, so they need no session quotes. An entry that looks out of date is marked with the reason.
+A batch ends by showing every entry in your learnings stores, one at a time, if you use auto-learnings. Each comes with what the check found and a suggestion, and you choose: keep, reword, move between global and project, move into your instruction files (your global ones for a global entry, the project's files for a project entry), move to its own file read only when needed, or delete. Every choice shows the exact edit it makes, file by file, before you pick it. An entry you do not decide stays as it is. You approved these entries when they were saved, so they need no session quotes.
 
 With `--all-projects`, only projects with sessions in that time span are reviewed. Only the store at a repository's root is read; one in a subfolder is missed.
 
@@ -183,12 +183,10 @@ Held edits are listed with the reason, so you can see what nearly made it. They 
 
 The findings open on a page in your browser instead of filling the chat. `retro.py review` serves it on `127.0.0.1`.
 
-- Each card reads top to bottom: what went wrong, the rule that would be written, the file it goes to, and the quotes behind it (folded, marked "You said" or "The agent said").
-- The buttons say what they do ("Add this rule" or "Don't add"). An unanswered card counts as no.
-- The bottom button shows what will happen ("Apply 1 change and finish" or "Finish, change nothing"). Your session then wakes up, applies only what you accepted, and reports what it wrote. The files are read again when you submit, so a rule that another review wrote meanwhile is not written twice; it is reported as skipped.
-- Proposals the gate held are folded below the cards, with the reason.
-- The [learnings review](#learnings-review) uses the same page. Only the rules that may need a change are open; the rest are folded. Each one is kept unless you pick reword, move, move into instructions, load only when needed, or delete.
-- With more than three open cards, a wide window adds a list on the left to jump between them.
+- One decision at a time, with numbered steps at the top to jump between them. Each reads top to bottom: what went wrong, the edit (each file it touches, the text now and the text after, with the changed words marked), the quotes behind it (folded, marked "You said" or "The agent said"), and your choices.
+- Each choice says what it does and to which files ("Adds it to ~/.claude/CLAUDE.md"). Picking one shows its edit. Before you pick, the suggestion is shown. A step you skip counts as no change.
+- The last step lists every change grouped by file, the rest under "No change", and the proposals the gate held, with the reason. Its button says what will happen ("Apply 1 change and finish" or "Finish, change nothing"). Your session then wakes up, applies only what you accepted, and reports what it wrote. The files are read again when you submit, so a rule that another review wrote meanwhile is not written twice; it is reported as skipped.
+- The [learnings review](#learnings-review) uses the same page, with every saved entry as a step.
 
 The page is one fixed file, [`assets/review.html`](../../skills/retro/assets/review.html), filled with data at run time. Its address holds a random token, the server takes a submit only from that page, and it stops after one submit, or after 24 hours with nothing accepted. The page itself never edits files.
 

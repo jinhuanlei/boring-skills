@@ -9,115 +9,114 @@
   written into this file. Quotes and file lines come from session transcripts, so everything
   is inserted as text, never as HTML.
 
-  A card reads top to bottom as one question: what went wrong, what would be written, where,
-  and then the decision.
+  One decision at a time: what was found, the exact edit (the file, its text now, its text
+  after), then the choice. The last step lists every choice before anything is sent.
 -->
 <style>
   :root {
     color-scheme: light dark;
     --bg: #f4f2ec; --card: #fffefb; --ink: #1d1c19; --mute: #5f5b53; --line: #ddd9cf; --quiet: #ebe7de;
-    --add-bg: #e4f2e0; --del-bg: #fae6e3; --warn: #7d5200; --go: #1c6b2c;
+    --add-bg: #e4f2e0; --add-mark: #b5dcab; --del-bg: #fae6e3; --del-mark: #f0bdb4; --warn: #7d5200; --go: #1c6b2c;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #141412; --card: #1e1d1a; --ink: #ebe9e3; --mute: #aca89d; --line: #38362f; --quiet: #2f2d28;
-      --add-bg: #1b351f; --del-bg: #3d1f1a; --warn: #e5b55c; --go: #8fd69a;
+      --add-bg: #1b351f; --add-mark: #2f6b38; --del-bg: #3d1f1a; --del-mark: #7a3229; --warn: #e5b55c; --go: #8fd69a;
     }
   }
   * { box-sizing: border-box; }
-  html { scroll-padding: 12px 0 100px; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 system-ui, -apple-system, "PingFang SC", sans-serif; }
-  .layout { max-width: 700px; margin: 0 auto; }
-  main { padding: 32px 16px 130px; min-width: 0; }
-  h1 { font-size: 26px; line-height: 1.3; margin: 2px 0 8px; }
-  h2 { font-size: 18px; line-height: 1.45; margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 28px 16px 120px; }
+  h1 { font-size: 24px; line-height: 1.3; margin: 2px 0 6px; }
+  h2 { font-size: 19px; line-height: 1.45; margin: 4px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+  h2:focus { outline: none; }
   p { margin: 0; }
-  a { color: inherit; }
   .mute { color: var(--mute); }
   .small { font-size: 14px; }
-  .label { margin: 20px 0 6px; font-size: 14px; font-weight: 600; color: var(--mute); }
-  .label:first-child { margin-top: 0; }
-
-  /* The jump list: only where there is room beside the column. */
-  nav { display: none; }
-  @media (min-width: 1000px) {
-    .layout.indexed { max-width: 960px; display: grid; grid-template-columns: 240px minmax(0, 700px); gap: 20px; }
-    .indexed nav {
-      display: block; position: sticky; top: 0; align-self: start; max-height: calc(100vh - 70px);
-      overflow-y: auto; padding: 32px 0 16px 8px; font-size: 14px;
-    }
-  }
-  nav a { display: block; padding: 8px 10px; border-radius: 8px; text-decoration: none; }
-  nav a:hover { background: var(--quiet); }
-  nav .snip { display: block; line-height: 1.4; max-height: 2.8em; overflow: hidden; overflow-wrap: anywhere; }
-  nav .pick { display: block; color: var(--mute); }
-  nav a[data-changed] .pick { color: var(--go); font-weight: 600; }
-
-  .item { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 22px; margin-top: 20px; }
-  .item[data-changed] { border-color: var(--go); }
-  .item:focus { outline: none; }
-  .item:target { outline: 2px solid var(--mute); outline-offset: 2px; }
-  .rule { margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--quiet); white-space: pre-wrap; overflow-wrap: anywhere; }
-  .rule.add { background: var(--add-bg); }
-  .found { margin-top: 12px; font-weight: 600; }
-  .rule.del { background: var(--del-bg); }
-  .path { font: 14px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
-  .files { list-style: none; margin: 0; padding: 0; }
   .warn { color: var(--warn); }
+  .label { margin: 22px 0 8px; font-size: 14px; font-weight: 600; color: var(--mute); }
+
+  /* Where you are: one numbered step per decision, then Finish. */
+  .steps { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 0; padding: 0; }
+  .steps button { min-width: 40px; padding: 5px 10px; color: var(--mute); font-variant-numeric: tabular-nums; }
+  .steps button[data-state="same"] { background: var(--quiet); color: var(--ink); }
+  .steps button[data-state="changed"] { background: var(--add-bg); border-color: var(--go); color: var(--ink); }
+  .steps button[aria-current] { outline: 2px solid var(--ink); outline-offset: 1px; color: var(--ink); font-weight: 700; }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 22px; margin-top: 18px; }
+  .card[hidden] { display: none; }
+
+  /* The edit itself: the file, then its text now and after, changed words marked. */
+  .preview { margin-top: 22px; }
+  .head { font-size: 14px; font-weight: 600; color: var(--mute); margin-bottom: 8px; }
+  .edit + .edit { margin-top: 18px; }
+  .where { list-style: none; margin: 0 0 6px; padding: 0; }
+  .path { font: 600 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+  .side { padding: 10px 14px; border-radius: 8px; }
+  .side + .side { margin-top: 6px; }
+  .side.del { background: var(--del-bg); }
+  .side.add { background: var(--add-bg); }
+  .side.same { background: var(--quiet); }
+  .tag { font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--mute); }
+  .text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  del { background: var(--del-mark); border-radius: 3px; text-decoration-thickness: 1px; }
+  ins { background: var(--add-mark); border-radius: 3px; text-decoration: none; }
+
+  .options { border: 0; margin: 24px 0 0; padding: 0; min-width: 0; }
+  .options legend { padding: 0; margin-bottom: 8px; font-size: 14px; font-weight: 600; color: var(--mute); }
+  .option { display: flex; gap: 12px; align-items: flex-start; padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+  .option + .option { margin-top: 8px; }
+  .option:hover { border-color: var(--mute); }
+  .option:has(input:checked) { border-color: var(--ink); background: var(--quiet); }
+  .option input { margin: 5px 0 0; width: 17px; height: 17px; flex: none; accent-color: var(--ink); }
+  .name { font-weight: 600; }
+  .suggested { margin-left: 8px; font-size: 13px; font-weight: 600; color: var(--go); }
+  .effect { display: block; font-size: 14px; color: var(--mute); overflow-wrap: anywhere; }
+
   details { margin-top: 16px; }
   summary { cursor: pointer; width: fit-content; }
-  .item > .small + .rule { margin-top: 8px; }
   blockquote { margin: 12px 0 0; padding: 0; }
   blockquote p { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-  .choices { border: 0; margin: 22px 0 0; padding: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 8px; }
-  .choices label { position: relative; }
-  .choices input { position: absolute; opacity: 0; }
-  .choices span { display: block; padding: 8px 18px; border: 1px solid var(--mute); border-radius: 8px; cursor: pointer; }
-  .choices small { font-size: 12px; margin-left: 6px; opacity: .8; }
-  .choices input:checked + span { background: var(--ink); border-color: var(--ink); color: var(--card); font-weight: 600; }
-  /* Preselected and untouched: marked, but quiet, so what you changed stands out. */
-  .choices [data-default] input:checked + span { background: var(--quiet); border-color: var(--mute); color: var(--ink); font-weight: 400; }
-  .choices input:focus-visible + span, button:focus-visible, summary:focus-visible, a:focus-visible {
-    outline: 2px solid var(--go); outline-offset: 2px;
-  }
-  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  #held { margin-top: 28px; }
+  .file + .file { margin-top: 14px; }
+  .picks { list-style: none; margin: 4px 0 0; padding: 0; }
+  .picks li + li { margin-top: 8px; }
+  .link { padding: 0; border: 0; background: none; text-align: left; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 
-  .bar {
-    position: fixed; inset: auto 0 0 0; background: var(--card); border-top: 1px solid var(--line);
-    display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: center; padding: 14px 16px;
-  }
+  .bar { position: fixed; inset: auto 0 0 0; background: var(--card); border-top: 1px solid var(--line); }
   .bar[hidden] { display: none; }
+  .bar-in { max-width: 720px; margin: 0 auto; display: flex; gap: 12px; align-items: center; padding: 12px 16px; }
+  #status { flex: 1; text-align: center; font-size: 14px; color: var(--mute); }
   button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
   button.primary { background: var(--ink); border-color: var(--ink); color: var(--card); font-weight: 600; }
-  button:disabled, input:disabled + span { cursor: default; opacity: .55; }
+  button:disabled, input:disabled { cursor: default; opacity: .55; }
+  button:focus-visible, summary:focus-visible, .option:has(input:focus-visible) { outline: 2px solid var(--go); outline-offset: 2px; }
   @media (max-width: 559px) {
-    .item { padding: 16px; }
-    h1 { font-size: 22px; }
-    .bar { gap: 8px; padding: 10px 12px; }
-    #status { flex-basis: 100%; text-align: center; font-size: 14px; }
-    button { padding: 8px 10px; font-size: 14px; }
-    #submit { flex: 1; }
+    .wrap { padding-top: 20px; }
+    .card { padding: 16px; }
+    h1 { font-size: 21px; }
+    .bar-in { gap: 8px; padding: 10px 12px; }
+    #status { font-size: 13px; }
+    .bar button { padding: 8px 12px; font-size: 15px; }
   }
 </style>
 </head>
 <body>
-<div class="layout" id="layout">
-  <nav id="index" aria-label="Jump to a card"></nav>
-  <main>
+<div class="wrap">
+  <header>
     <p class="small mute" id="title"></p>
     <h1 id="ask">retro review</h1>
     <p class="mute" id="summary">Loading...</p>
-    <div id="items"></div>
-    <section id="held"></section>
-  </main>
+    <ol class="steps" id="steps" aria-label="Steps"></ol>
+  </header>
+  <main id="main"></main>
 </div>
 <div class="bar" id="bar" hidden>
-  <span id="status" role="status"></span>
-  <button type="button" id="all"></button>
-  <button type="button" id="reset"></button>
-  <button type="button" id="submit" class="primary"></button>
+  <div class="bar-in">
+    <button type="button" id="back">Back</button>
+    <span id="status" role="status"></span>
+    <button type="button" id="next" class="primary"></button>
+  </div>
 </div>
 <script>
 "use strict";
@@ -131,46 +130,93 @@ function el(tag, attrs, ...children) {
   return node;
 }
 
-const LABELS = {
-  keep: "Keep", rewrite: "Reword", move: "Move to the other list", promote: "Move into instructions",
-  "on-demand": "Load only when needed", delete: "Delete",
-};
 const SPEAKERS = {user: "You said", assistant: "The agent said", tool_result: "A tool printed"};
+const trim = text => (text || "").replace(/\n+$/, "");
+const list = names => names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
-// What accept and reject mean depends on what the card would do to the file.
+// A choice is named by what it does; the line under it says to which files.
 function labelFor(choice, item) {
-  const first = (item.changes || [])[0];
-  if (choice === "accept") return !first || !first.old ? "Add this rule" : first.new ? "Use the new wording" : "Delete the rule";
-  if (choice === "reject") return !first || !first.old ? "Don’t add" : "Leave it as it is";
-  return LABELS[choice] || choice;
+  const first = (item.edits.accept || [])[0] || {};
+  if (choice === "accept") return !first.old ? "Add this rule" : first.new ? "Use the new wording" : "Delete the rule";
+  if (choice === "reject") return !first.old ? "Don’t add it" : "Leave it as it is";
+  const global = /global\.md$/.test(item.file || "");
+  return {keep: "Keep as is", rewrite: "Reword it", delete: "Delete it",
+    move: global ? "Move to one project’s list" : "Move to the list for every project",
+    promote: "Move into your instruction files", "on-demand": "Move to its own file, read only when needed"}[choice] || choice;
 }
 
-// A one-line rule reads as a sentence, without the list mark it has in the file.
-const prose = text => {
-  const trimmed = text.replace(/\n+$/, "");
-  return trimmed.includes("\n") ? trimmed : trimmed.replace(/^\s*[-*]\s+/, "");
-};
+function effect(edits) {
+  if (!edits.length) return "Nothing changes";
+  const verbs = new Map();
+  for (const e of edits) {
+    const verb = e.note ? "adds a line to" : e.old && e.new ? "changes it in" : e.old ? "removes it from" : "adds it to";
+    verbs.set(verb, [...new Set([...(verbs.get(verb) || []), e.file])]);
+  }
+  const text = [...verbs].map(([verb, files]) => `${verb} ${list(files)}`).join(", ");
+  return text[0].toUpperCase() + text.slice(1);
+}
 
-const block = (label, text, cls) => [el("p", {class: "label"}, label), el("p", {class: `rule ${cls || ""}`}, prose(text))];
+// Word-level diff (longest common subsequence): [now, after], each a list of [token, changed].
+function diff(a, b) {
+  const x = a.split(/(\s+)/), y = b.split(/(\s+)/), n = x.length, m = y.length;
+  const same = Array.from({length: n + 1}, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      same[i][j] = x[i] === y[j] ? same[i + 1][j + 1] + 1 : Math.max(same[i + 1][j], same[i][j + 1]);
+    }
+  }
+  const now = [], after = [];
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && x[i] === y[j]) { now.push([x[i++], false]); after.push([y[j++], false]); }
+    else if (j < m && (i === n || same[i][j + 1] >= same[i + 1][j])) after.push([y[j++], true]);
+    else now.push([x[i++], true]);
+  }
+  return [now, after];
+}
 
-// The same edit usually goes to several files: show it once, with the files under it.
-function edits(changes) {
+// Changed runs become one mark, spaces between changed words included.
+function marked(tokens, tag) {
+  const runs = [];
+  tokens.forEach(([text, changed], k) => {
+    const mark = changed || (!text.trim() && tokens[k - 1]?.[1] && tokens[k + 1]?.[1]);
+    const last = runs.at(-1);
+    if (last && last.mark === mark) last.text += text;
+    else runs.push({text, mark});
+  });
+  return runs.map(run => run.mark ? el(tag, {}, run.text) : run.text);
+}
+
+const where = files => el("ul", {class: "where"}, files.map(file => el("li", {},
+  el("span", {class: "path"}, file.file), (file.flags || []).map(flag => el("span", {class: "small warn"}, ` · ${flag}`)))));
+
+// The same edit often goes to several files: show it once, with every file above it.
+function editBlocks(edits) {
   const groups = new Map();
-  for (const change of changes) {
-    const key = JSON.stringify([change.old, change.new]);
-    groups.set(key, [...(groups.get(key) || []), change]);
+  for (const e of edits) {
+    const key = JSON.stringify([e.old, e.new, e.note || ""]);
+    groups.set(key, [...(groups.get(key) || []), e]);
   }
   return [...groups.values()].map(same => {
-    const {old, new: added, note} = same[0];
-    return [
-      old && added ? [block("The rule says now", old, "del"), block("It would say", added, "add")]
-        : added ? block(note || "Rule to add", added, "add") : block("Rule to delete", old, "del"),
-      el("ul", {class: "files small mute"}, same.map(change => el("li", {},
-        old && added ? "In " : added ? "Would go in " : "Would be removed from ",
-        el("span", {class: "path"}, change.file),
-        (change.flags || []).map(text => el("span", {class: "warn"}, ` · ${text}`))))),
-    ];
-  }).flat();
+    const [old, added, note] = [trim(same[0].old), trim(same[0].new), same[0].note];
+    let [now, after] = old && added ? diff(old, added) : [[[old, false]], [[added, false]]];
+    // Mostly new wording: marks would scatter over every other word, so show the two plainly.
+    const words = after.filter(([text]) => text.trim());
+    if (words.filter(([, changed]) => !changed).length < words.length / 2) [now, after] = [[[old, false]], [[added, false]]];
+    return el("div", {class: "edit"}, where(same), note && el("p", {class: "small mute"}, note),
+      old && el("div", {class: "side del"}, el("p", {class: "tag"}, added ? "Now" : "Removed"), el("p", {class: "text"}, marked(now, "del"))),
+      added && el("div", {class: "side add"}, el("p", {class: "tag"}, old ? "After" : "Added"), el("p", {class: "text"}, marked(after, "ins"))));
+  });
+}
+
+// What happens with the current pick; before any pick, what the suggestion would do.
+function preview(item, picked) {
+  const shown = picked || item.suggest || item.default;
+  const edits = item.edits[shown] || [];
+  if (edits.length) return [el("p", {class: "head"}, picked ? "What this changes" : "Suggested change"), editBlocks(edits)];
+  if (!item.file) return el("p", {class: "head"}, "Nothing is written. Your files stay as they are.");
+  return [el("p", {class: "head"}, picked ? "Stays as it is" : "The rule as saved"),
+    el("div", {class: "edit"}, where([{file: item.file}]), el("div", {class: "side same"}, el("p", {class: "text"}, trim(item.text))))];
 }
 
 function quoted(quotes) {
@@ -182,105 +228,128 @@ function quoted(quotes) {
       el("p", {}, `“${q.quote}”`))));
 }
 
-function choiceGroup(item, preselect) {
-  return el("fieldset", {class: "choices"},
-    el("legend", {class: "sr"}, `Your decision: ${item.why || item.text || item.id}`),
-    item.choices.map(choice => {
-      const input = el("input", {type: "radio", name: item.id, value: choice});
-      input.defaultChecked = input.checked = preselect && choice === item.default;
-      return el("label", preselect && choice === item.default ? {"data-default": ""} : {}, input,
-        el("span", {}, labelFor(choice, item), preselect && choice === item.suggest && el("small", {}, "suggested")));
-    }));
-}
-
-function render(item, proposals) {
-  return el("article", {class: "item", id: `item-${item.id}`, "data-id": item.id, tabindex: "-1"},
-    el("p", {class: "small mute"}, [item.heading, ...(item.badges || [])].filter(Boolean).join(" · ")),
-    proposals ? [el("p", {class: "label"}, "What went wrong"), el("h2", {}, item.why), edits(item.changes || [])]
-      : [el("p", {class: "rule"}, prose(item.text || "")), item.why && el("p", {class: "found"}, item.why)],
-    (item.warnings || []).map(text => el("p", {class: "small warn"}, text)),
-    quoted(item.quotes || []),
-    choiceGroup(item, !proposals));
-}
-
 const ruleOf = item => {
-  const change = (item.changes || [])[0];
-  return prose(change ? change.new || change.old : item.text || item.why || "")
-    .replace(/^(-\s+)?(\[[\d-]+\]\s+(\([^)]*\)\s+)?)?/, "");
+  const first = (item.edits.accept || [])[0];
+  return trim(first ? first.new || first.old : item.text).replace(/^\s*[-*]\s+(\[[\d-]+\]\s+(\([^)]*\)\s+)?)?/, "")
+    .replace(/\s+/g, " ");
 };
-
-function jumpLink(item) {
-  return el("a", {href: `#item-${item.id}`, "data-for": item.id},
-    el("span", {class: "snip"}, ruleOf(item)), el("span", {class: "pick"}));
-}
 
 async function main() {
   const reply = await fetch("data");
   if (!reply.ok) throw new Error(reply.status);
   const {title, items, held} = await reply.json();
   const proposals = items.every(item => item.choices.includes("accept"));
-  const picked = item => document.querySelector(`input[name="${CSS.escape(item.id)}"]:checked`);
-  const chosen = item => picked(item) ? picked(item).value : item.default;
+  const noun = proposals ? "Change" : "Rule";
+  const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  const answers = {};
+  const chosen = item => answers[item.id] || item.default;
+  const changed = () => items.filter(item => chosen(item) !== item.default);
+  let step = 0, sent = false;
 
   $("title").textContent = document.title = title;
   $("ask").textContent = !proposals ? "Check the rules your agent has saved"
-    : items.length === 1 ? "Should your agent remember this?" : `Which of these ${items.length} should your agent remember?`;
-  // Saved rules with nothing to fix stay folded, so the ones that need a look are not buried.
-  const flagged = proposals ? items : items.filter(item => item.suggest && item.suggest !== item.default);
-  const fine = items.filter(item => !flagged.includes(item));
-  $("summary").textContent = (proposals
-    ? "Retro read your past sessions and found what went wrong. A rule you add is read by your agent in every new session."
-    : `${flagged.length} of ${items.length} may need a change. Every rule stays as it is unless you pick something else.`)
-    + " No file changes until you press the button at the bottom.";
-  $("items").append(...flagged.map(item => render(item, proposals)));
-  if (fine.length) $("items").append(el("details", {},
-    el("summary", {}, `${fine.length} ${fine.length === 1 ? "rule looks" : "rules look"} fine`),
-    fine.map(item => render(item, proposals))));
-  if (held.length) $("held").append(el("details", {},
-    el("summary", {}, `${held.length} more ${held.length === 1 ? "idea" : "ideas"}, not offered yet`),
-    held.map(h => el("article", {class: "item"},
-      el("p", {class: "small mute"}, h.heading),
-      el("h2", {}, h.why),
-      h.text && block("Rule it would have been", h.text),
-      el("p", {class: "small mute"}, `Not offered: ${h.reason}`)))));
-  if (flagged.length > 3) {
-    $("index").append(...flagged.map(jumpLink));
-    $("layout").classList.add("indexed");
+    : items.length === 1 ? "Should your agent remember this?" : "Should your agent remember these?";
+  $("summary").textContent = `${plural(items.length, noun.toLowerCase())}, one at a time.`
+    + (proposals ? " A rule you add is read by your agent in every new session." : "")
+    + " Nothing is written until you finish on the last step.";
+
+  function card(item, n) {
+    const view = el("div", {class: "preview"});
+    const show = () => view.replaceChildren(el("div", {}, preview(item, answers[item.id])));
+    const order = [item.suggest, ...item.choices.filter(choice => choice !== item.suggest)].filter(Boolean);
+    const options = el("fieldset", {class: "options"},
+      el("legend", {}, "Your decision"),
+      order.map(choice => el("label", {class: "option"},
+        el("input", {type: "radio", name: item.id, value: choice}),
+        el("span", {},
+          el("span", {class: "name"}, labelFor(choice, item)),
+          choice === item.suggest && el("span", {class: "suggested"}, "Suggested"),
+          el("span", {class: "effect"}, effect(item.edits[choice] || []))))));
+    options.addEventListener("change", event => { answers[item.id] = event.target.value; show(); refresh(); });
+    show();
+    return el("section", {class: "card"},
+      el("p", {class: "small mute"}, [`${noun} ${n} of ${items.length}`, item.heading, ...(item.badges || [])].filter(Boolean).join(" · ")),
+      el("h2", {tabindex: "-1"}, item.why || ruleOf(item)),
+      (item.warnings || []).map(text => el("p", {class: "small warn"}, text)),
+      quoted(item.quotes || []),
+      view, options);
   }
 
-  let count = 0, sent = false;
+  const cards = items.map((item, k) => card(item, k + 1));
+  const end = el("section", {class: "card"});
+  $("main").append(...cards, end);
+  const pills = [...items.map((_, k) => String(k + 1)), "Finish"].map((text, k) => {
+    const pill = el("button", {type: "button"}, text);
+    pill.onclick = () => go(k);
+    return pill;
+  });
+  $("steps").append(...pills.map(pill => el("li", {}, pill)));
+
+  function line(item) {
+    const n = items.indexOf(item);
+    const jump = el("button", {type: "button", class: "link"}, `${noun} ${n + 1}: `,
+      answers[item.id] ? labelFor(chosen(item), item) : proposals ? "not decided, so not added" : "not decided, so kept as is");
+    jump.onclick = () => go(n);
+    return el("li", {}, jump, el("p", {class: "small mute text"}, ruleOf(item)));
+  }
+
+  function fillEnd() {
+    const changes = changed();
+    const byFile = new Map();
+    for (const item of changes) {
+      for (const e of item.edits[chosen(item)]) byFile.set(e.file, [...new Set([...(byFile.get(e.file) || []), item])]);
+    }
+    const same = items.filter(item => !changes.includes(item));
+    end.replaceChildren(el("div", {},
+      el("h2", {tabindex: "-1"}, changes.length ? "Ready to apply" : "Nothing will change"),
+      el("p", {class: "mute"}, changes.length
+        ? `${plural(changes.length, "change")} to ${plural(byFile.size, "file")}. Nothing is written until you press the button below.`
+        : "Every file stays as it is. Press the button below to close the review."),
+      changes.length > 0 && [el("p", {class: "label"}, "Files that will change"),
+        [...byFile].map(([file, its]) => el("div", {class: "file"}, el("p", {class: "path"}, file), el("ul", {class: "picks"}, its.map(line))))],
+      same.length > 0 && [el("p", {class: "label"}, "No change"), el("ul", {class: "picks"}, same.map(line))],
+      held.length > 0 && el("details", {},
+        el("summary", {}, `${held.length} more ${held.length === 1 ? "idea" : "ideas"}, not offered`),
+        held.map(h => el("div", {class: "edit"},
+          el("p", {class: "label"}, h.heading),
+          el("p", {}, h.why),
+          h.text && el("div", {class: "side same"}, el("p", {class: "text"}, trim(h.text))),
+          el("p", {class: "small mute"}, `Not offered: ${h.reason}`))))));
+  }
+
   function refresh() {
-    count = 0;
-    let open = 0;
-    for (const item of items) {
-      const changed = chosen(item) !== item.default;
-      count += changed;
-      open += !picked(item);
-      const link = document.querySelector(`a[data-for="${CSS.escape(item.id)}"]`);
-      for (const node of [$(`item-${item.id}`), link]) if (node) node.toggleAttribute("data-changed", changed);
-      if (link) link.querySelector(".pick").textContent = picked(item) ? labelFor(chosen(item), item) : "Not answered";
-    }
-    $("status").textContent = !proposals ? `${count} of ${items.length} changed`
-      : open ? `${open} not answered yet. Unanswered counts as no.` : "All answered. Nothing is written until you finish.";
-    $("submit").textContent = count ? `Apply ${count} ${count === 1 ? "change" : "changes"} and finish`
-      : open ? "Finish" : "Finish, change nothing";
+    const last = step === items.length;
+    const count = changed().length;
+    pills.forEach((pill, k) => {
+      const item = items[k];
+      if (k === step) pill.setAttribute("aria-current", "step");
+      else pill.removeAttribute("aria-current");
+      if (!item) return;
+      pill.dataset.state = !answers[item.id] ? "open" : chosen(item) !== item.default ? "changed" : "same";
+      pill.setAttribute("aria-label", `${noun} ${k + 1}: ${answers[item.id] ? labelFor(chosen(item), item) : "not decided"}`);
+    });
+    $("back").style.visibility = step ? "visible" : "hidden";
+    $("status").textContent = last ? "" : `${items.filter(item => answers[item.id]).length} of ${items.length} decided`;
+    $("next").textContent = !last ? (step === items.length - 1 ? "Review and finish" : "Next")
+      : count ? `Apply ${plural(count, "change")} and finish` : "Finish, change nothing";
   }
-  const choose = pick => {
-    for (const item of items) {
-      document.querySelector(`input[name="${CSS.escape(item.id)}"][value="${CSS.escape(pick(item) || item.default)}"]`).checked = true;
-    }
-    refresh();
-  };
 
-  $("all").textContent = proposals ? "Yes to all" : "Use suggestions";
-  $("reset").textContent = proposals ? "No to all" : "Keep all";
-  $("all").hidden = $("reset").hidden = items.length < 2;
-  $("all").onclick = () => choose(item => item.suggest);
-  $("reset").onclick = () => choose(item => item.default);
-  $("items").onchange = refresh;
+  function go(k, focus = true) {
+    step = k;
+    cards.forEach((section, i) => section.hidden = i !== k);
+    end.hidden = k !== items.length;
+    if (!end.hidden) fillEnd();
+    refresh();
+    scrollTo(0, 0);
+    if (focus) $("main").querySelector("section:not([hidden]) h2").focus({preventScroll: true});
+  }
+
   // A reload would silently drop every choice made so far.
-  addEventListener("beforeunload", event => { if (count && !sent) event.preventDefault(); });
-  $("submit").onclick = async () => {
+  addEventListener("beforeunload", event => { if (Object.keys(answers).length && !sent) event.preventDefault(); });
+  $("back").onclick = () => go(step - 1);
+  $("next").onclick = async () => {
+    if (step < items.length) return go(step + 1);
+    const count = changed().length;
     const controls = document.querySelectorAll("button, input");
     const choices = Object.fromEntries(items.map(item => [item.id, chosen(item)]));
     controls.forEach(c => c.disabled = true);
@@ -289,15 +358,16 @@ async function main() {
       const response = await fetch("submit", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({choices})});
       if (!response.ok) throw new Error(response.status);
       sent = true;
-      for (const id of ["all", "reset", "submit"]) $(id).hidden = true;
-      $("status").textContent = (count ? `Sent ${count} ${count === 1 ? "change" : "changes"}. Your session makes them now.`
+      $("next").hidden = true;
+      $("back").style.visibility = "hidden";
+      $("status").textContent = (count ? `Sent ${plural(count, "change")}. Your session makes them now.`
         : "Sent. Nothing will change.") + " You can close this tab.";
     } catch (error) {
       controls.forEach(c => c.disabled = false);
       $("status").textContent = `Not sent (${error.message}). If this repeats, review in your session instead.`;
     }
   };
-  refresh();
+  go(0, false);
   $("bar").hidden = false;
 }
 

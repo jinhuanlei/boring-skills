@@ -728,9 +728,50 @@ def described(change, p, project):
     return {**change, "file": shown(path), "flags": flags}
 
 
+def still_to_do(edits):
+    """(the edits still to make in the files as they are now, None), or (None, why) when one
+    no longer fits."""
+    todo = []
+    for c in edits:
+        path = os.path.expanduser(c["file"])
+        old, new, text = c["old"], c["new"], read_text(path)
+        if old not in text:
+            return None, f"{shown(path)} no longer has the text it would change"
+        if new and new in (text if old in new else text.replace(old, "")):
+            if old and old not in new:  # the new wording is there already: only the old one goes
+                todo.append({**c, "new": ""})
+            continue
+        todo.append(c)
+    return (todo, None) if todo else (None, "every file already says it")
+
+
+def entry_item(e):
+    """A saved learning as the page shows it. Every choice comes with its edits prepared, so the
+    page shows exactly what would be written."""
+    eid, edits = e.get("id"), e.get("edits")
+    if not (isinstance(e.get("file"), str) and isinstance(edits, dict) and edits.get(e.get("default")) == []
+            and e.get("suggest", e.get("default")) in edits):
+        raise SystemExit(f"review: entry {eid!r} needs `file`, and `edits` holding its `default` (no edits) "
+                         "and its `suggest`")
+    for choice, todo in edits.items():
+        if choice != e["default"] and not todo:
+            raise SystemExit(f"review: entry {eid!r}: `{choice}` makes no edit")
+        for c in todo:
+            if not (isinstance(c, dict) and all(isinstance(c.get(k), str) for k in ("file", "old", "new"))
+                    and (c["old"] or c["new"])):
+                raise SystemExit(f"review: entry {eid!r}: each `{choice}` edit needs `file`, `old` and `new`")
+            if c["old"] not in read_text(os.path.expanduser(c["file"])):
+                raise SystemExit(f"review: entry {eid!r}: `{choice}` changes text that {c['file']} does not have")
+    return {**{k: e.get(k) for k in ("id", "heading", "why", "badges", "warnings", "text", "default", "suggest")},
+            "file": shown(os.path.expanduser(e["file"])), "choices": list(edits),
+            "edits": {choice: [described({**c, "file": os.path.expanduser(c["file"])}, {}, None) for c in todo]
+                      for choice, todo in edits.items()}}
+
+
 def review_items(data, min_sessions):
     """(items the user decides on, proposals held back with the reason). `proposals` go through
-    the gate; `entries` are saved learnings the user approved before, shown as given."""
+    the gate; `entries` are saved learnings the user approved before, with their edits prepared.
+    Every item carries `edits`: per choice, the exact changes it makes."""
     proposals, items, held = data.get("proposals") or [], [], []
     silent = [p.get("id") for p in proposals if not str(p.get("why") or "").strip()]
     if silent:
@@ -750,13 +791,9 @@ def review_items(data, min_sessions):
             "id": p.get("id"), "heading": heading, "why": p["why"],
             "badges": ["seen in 1 session" if seen == 1 else f"seen in {seen} sessions"],
             "warnings": [warning] if warning else [],
-            "changes": [described(c, p, project) for c in changes], "quotes": r["quotes"],
+            "edits": {"accept": [described(c, p, project) for c in changes], "reject": []}, "quotes": r["quotes"],
             "choices": ["accept", "reject"], "default": "reject", "suggest": "accept"})
-    for e in data.get("entries") or []:
-        if not (isinstance(e.get("choices"), list) and e.get("default") in e["choices"]):
-            raise SystemExit(f"review: entry {e.get('id')!r} needs `choices` and a `default` among them")
-        items.append({k: e.get(k) for k in ("id", "heading", "why", "badges", "warnings", "text", "choices",
-                                            "default", "suggest")})
+    items += [entry_item(e) for e in data.get("entries") or []]
     ids = [i["id"] for i in items + held]
     if not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
         raise SystemExit(f"review: every item needs its own `id`, got {ids}")
@@ -850,17 +887,21 @@ def cmd_review(args):
     choices = serve_review(page, stem, args.timeout, not args.no_open) if items else {}
     result = {"choices": choices, "changes": {}, "held": [{"id": h["id"], "reason": h["reason"]} for h in held]}
     proposals = {p.get("id"): p for p in data.get("proposals") or []}
+    entries = {e.get("id"): e for e in data.get("entries") or []}
     for i in items:
-        if choices[i["id"]] != "accept" or not i.get("changes"):
+        choice = choices[i["id"]]
+        if choice == i["default"]:
             continue
         # The page may have waited for hours, and another retro may have written meanwhile:
         # plan again from the files as they are now.
-        p = proposals[i["id"]]
-        changes, why = planned_changes(p, p.get("project") and git_root(os.path.expanduser(p["project"])))
+        p = proposals.get(i["id"])
+        changes, why = (planned_changes(p, p.get("project") and git_root(os.path.expanduser(p["project"]))) if p
+                        else still_to_do(entries[i["id"]]["edits"][choice]))
         if why:
             result["held"].append({"id": i["id"], "reason": why})
         else:
-            result["changes"][i["id"]] = [{"file": shown(c["file"]), "old": c["old"], "new": c["new"]} for c in changes]
+            result["changes"][i["id"]] = [{"file": shown(os.path.expanduser(c["file"])), "old": c["old"], "new": c["new"]}
+                                          for c in changes]
     with open(decisions, "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2, ensure_ascii=False)
     json.dump(result, sys.stdout, indent=2, ensure_ascii=False)

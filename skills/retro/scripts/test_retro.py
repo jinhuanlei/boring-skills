@@ -295,7 +295,8 @@ def test_review_page_collects_only_the_users_choices(tmp):
     [item_shown] = data["items"]
     assert item_shown["default"] == "reject" and item_shown["quotes"][0]["quote"] == said_it
     assert item_shown["why"] == p["why"] and item_shown["quotes"][0]["who"] == "user"
-    assert [c["old"] for c in item_shown["changes"]] == ["- run tests with make"]
+    assert [c["old"] for c in item_shown["edits"]["accept"]] == ["- run tests with make"]
+    assert item_shown["edits"]["reject"] == []
 
     accept = {"choices": {"p1": "accept"}}
     assert call(base + "/wrong/data")[0] == 404 and call(url + "data", Host="evil.example")[0] == 403
@@ -314,12 +315,37 @@ def test_review_page_collects_only_the_users_choices(tmp):
     assert [c["new"] for c in result["changes"]["p1"]] == ["- run tests with `make test`"]
     assert open(claude_md).read() == "- run tests with make\n", "the page never edits files"
 
+    # Saved learnings: every choice carries its exact edits, checked again at submit.
+    store = os.path.join(tmp, "global.md")
+    open(store, "w").write("## Preferences\n- [2026-01-01] (claude-code) use pnpm\n- [2026-01-02] (claude-code) use rg\n")
+    pnpm, rg = "- [2026-01-01] (claude-code) use pnpm", "- [2026-01-02] (claude-code) use rg"
+    def entry(eid, line, **edits):
+        return {"id": eid, "heading": "Saved for every project", "file": store, "text": line, "why": "checked",
+                "edits": {"keep": [], **edits}, "default": "keep", "suggest": "keep"}
+    reword = [{"file": store, "old": pnpm, "new": "- [2026-01-01] (claude-code) use pnpm, never npm"}]
+    promote = [{"file": store, "old": rg + "\n", "new": ""}, {"file": claude_md, "old": "", "new": "- use rg"}]
     entries = os.path.join(tmp, "learnings.json")
-    json.dump({"entries": [{"id": "L1", "heading": "global store", "text": "use pnpm",
-                            "choices": ["keep", "delete"], "default": "keep"}]}, open(entries, "w"))
+    json.dump({"entries": [entry("L1", pnpm, rewrite=reword), entry("L2", rg, promote=promote)]}, open(entries, "w"))
     proc, url = start_review(entries, env)
-    assert call(url + "submit", {"choices": {"L1": "delete"}}, Origin=url.rsplit("/", 2)[0])[0] == 200
-    assert json.loads(proc.communicate(timeout=10)[0])["choices"] == {"L1": "delete"}
+    shown_entry = json.loads(call(url + "data")[1])["items"][0]
+    assert shown_entry["file"] == "~/global.md" and shown_entry["choices"] == ["keep", "rewrite"]
+    assert shown_entry["edits"]["rewrite"][0]["old"] == pnpm, "the page shows the exact text it replaces"
+    saved = open(store).read()
+    open(store, "w").write(saved.replace("use pnpm", "use yarn"))  # changed while the page was open
+    sent = {"choices": {"L1": "rewrite", "L2": "promote"}}
+    assert call(url + "submit", sent, Origin=url.rsplit("/", 2)[0])[0] == 200
+    result = json.loads(proc.communicate(timeout=10)[0])
+    assert result["choices"] == sent["choices"] and list(result["changes"]) == ["L2"], result
+    assert [c["file"] for c in result["changes"]["L2"]] == ["~/global.md", "~/claude/CLAUDE.md"]
+    assert result["held"] == [{"id": "L1", "reason": "~/global.md no longer has the text it would change"}], result
+
+    for bad, why in ((entry("L1", pnpm, delete=[]), "makes no edit"),
+                     (entry("L1", pnpm, delete=[{"file": store, "old": "- not saved", "new": ""}]), "does not have"),
+                     ({**entry("L1", pnpm), "suggest": "rewrite"}, "needs `file`")):
+        json.dump({"entries": [bad]}, open(entries, "w"))
+        refused = subprocess.run([sys.executable, os.path.join(HERE, "retro.py"), "review", entries, "--no-open"],
+                                 env=env, capture_output=True, text=True, timeout=30)
+        assert refused.returncode != 0 and why in refused.stderr, refused.stderr
 
     mute = os.path.join(tmp, "mute.json")
     json.dump({"proposals": [{**p, "id": "p1", "why": " "}]}, open(mute, "w"))
