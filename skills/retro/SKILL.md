@@ -1,12 +1,5 @@
 ---
 name: retro
-metadata:
-  files:
-    - SKILL.md
-    - agents/
-    - assets/
-    - references/
-    - scripts/
 description: Retrospective over Claude Code and Codex sessions (this one, or a batch from the last N days) that proposes small, quote-backed edits to the project and user memory files and to skills the user owns. A batch ends with a review of the auto-learnings entries. Type /retro or /retro batch in Claude Code, $retro or $retro batch in Codex.
 disable-model-invocation: true
 ---

@@ -1,10 +1,5 @@
 ---
 name: usage-lens
-metadata:
-  files:
-    - SKILL.md
-    - scripts/
-    - evals/
 description: >
   Track and analyze Claude Code skill invocations to surface usage patterns and
   recommendations. Invoke when the user types /usage-lens (with optional subcommands:

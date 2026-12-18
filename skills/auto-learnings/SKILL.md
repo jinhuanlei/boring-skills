@@ -1,11 +1,5 @@
 ---
 name: auto-learnings
-metadata:
-  files:
-    - SKILL.md
-    - references/
-    - scripts/
-    - evals/
 description: >
   Persistent cross-session memory for coding work: saves corrections, preferences, project facts, and debug insights to markdown (~/.learnings/ and ./.learnings/). ALWAYS invoke when the user manages memory or learnings: "set up learnings", "show" or "list my learnings", "review my learnings", "forget X" or "remove that from learnings", "update user-level memory", "migrate" / "import my notes or CLAUDE.md into learnings". ALSO invoke to capture knowledge mid-session: the user corrects you ("no, use X not Y", "we use yarn not npm"), states a preference ("always use...", "I prefer...", "don't do..."), reveals a durable project fact (paths, conventions, where things live), or shares a hard-won debug insight. Propose logging it even if they never say "remember", "learning", or "memory". When unsure whether something is worth persisting, consult this skill. If you are about to record something in your own built-in memory store, invoke this skill first: it routes scope so the two stores don't drift apart.
 ---
