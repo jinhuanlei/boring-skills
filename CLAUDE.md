@@ -9,3 +9,9 @@ Every skill the model can auto-invoke (its `SKILL.md` frontmatter lacks `disable
 ## Agent compatibility
 
 Build every feature and skill to work in both Claude Code and Codex, since the user runs these skills in both. Rely on what both agents share: `SKILL.md`, scripts, and plain files. A feature only one agent has (a hook, a tool, the desktop app's browser pane) is an extra on top of a path that works in both, never the only path.
+
+## Installing and developing skills
+
+Install global skill copies with `npx skills add` and `--copy`. Keep the global skill directories independent of the development checkout and avoid symlinking installed skills to it.
+
+Test changes from the checkout first. When an in-agent test needs an installed copy, reinstall only the skill under test with `--copy`. Refresh the daily-use global copies from `jinhuanlei/boring-skills` after the changes are verified and pushed. This keeps work in progress out of global Claude Code hooks such as `usage-lens` and `auto-learnings`.
