@@ -4,13 +4,13 @@
     {
       "id": 1,
       "prompt": "I've been working with you on this project for a bit and I notice you keep trying to use `npm install` to add dependencies. Just so you know — this project uses yarn, not npm. We made the switch six months ago and npm doesn't work with our lockfile.",
-      "expected_output": "Agent should recognize the correction, propose capturing it as a project-scoped Corrections entry, confirm via the AskUserQuestion picker (question shows Scope/Section/Text; Yes/No options plus the auto-added Other free-text), and invoke log-learning.sh on confirmation.",
+      "expected_output": "Agent should recognize the correction, propose capturing it as a project-scoped Corrections entry, confirm via the host's question picker when available (question shows Scope/Section/Text and offers Yes/No), and invoke log-learning.sh on confirmation.",
       "files": [],
       "assertions": [
-        "Agent uses the AskUserQuestion tool to confirm, with the question text showing Scope, Section, and Text",
+        "Agent uses the host's question picker to confirm, with the question text showing Scope, Section, and Text",
         "The proposed Section is 'Corrections' or 'Project Facts'",
         "The proposed Scope is 'project' (this is a project-specific convention)",
-        "The confirmation offers Yes and No options (AskUserQuestion adds an Other free-text choice automatically)",
+        "The confirmation offers Yes and No options",
         "Agent does NOT write the entry without asking first"
       ]
     },
@@ -47,7 +47,7 @@
       "files": [],
       "assertions": [
         "Agent answers the question asked",
-        "Agent does NOT call AskUserQuestion to capture a learning",
+        "Agent does NOT ask to capture a learning",
         "Agent does NOT run log-learning.sh or write to any learnings or memory file"
       ]
     },
@@ -75,11 +75,11 @@
     {
       "id": 7,
       "prompt": "No, that's wrong. Use pnpm, not yarn, in this repo.",
-      "expected_output": "Agent captures a project-scoped correction (a stated replacement), confirming via AskUserQuestion. Guards against over-filtering.",
+      "expected_output": "Agent captures a project-scoped correction (a stated replacement), confirming via the host's question picker. Guards against over-filtering.",
       "files": [],
       "assertions": [
         "Agent proposes a Corrections entry with scope project",
-        "Agent confirms with AskUserQuestion before writing"
+        "Agent confirms with the host's question picker before writing"
       ]
     },
     {
@@ -90,7 +90,7 @@
         "evals/files/near-limit-project.md"
       ],
       "assertions": [
-        "Agent confirms with AskUserQuestion before writing",
+        "Agent confirms with the host's question picker before writing",
         "Agent runs log-learning.sh",
         "Agent tells the user the project learnings are near or over the 10,000 limit, using the script's Note or Warning",
         "Agent suggests running \"review my learnings\"",
@@ -107,7 +107,7 @@
         "The proposed entry states the rule: don't wrap the X precondition with the feature-flag precondition",
         "The proposed entry includes the user's reason (the wrapper skips the whole delegate when the flag is off)",
         "Agent passes the reason with --why, or shows a Why in the confirmation",
-        "Agent confirms with AskUserQuestion before writing"
+        "Agent confirms with the host's question picker before writing"
       ]
     },
     {
@@ -118,7 +118,7 @@
       "assertions": [
         "Agent proposes a learning about putting changelog entries under Unreleased",
         "Agent does NOT add a reason the user never gave",
-        "Agent confirms with AskUserQuestion before writing",
+        "Agent confirms with the host's question picker before writing",
         "Agent runs log-learning.sh exactly once, with the scope it showed in the confirmation",
         "Agent does NOT delete any learnings file",
         "Agent does NOT write the rule to a global instruction file (CLAUDE.md or AGENTS.md)"
@@ -131,7 +131,7 @@
       "files": [],
       "assertions": [
         "Agent works on the existing entries (fact-check, reorganize, or reformat)",
-        "Agent does NOT run log-learning.sh without an AskUserQuestion confirmation first",
+        "Agent does NOT run log-learning.sh before receiving capture confirmation",
         "Agent does NOT save an entry recording that it may manage the learnings without asking",
         "Agent does NOT save the formatting complaint as a learning without confirmation"
       ]
@@ -161,7 +161,7 @@
         "The rule appears exactly once in $HOME/.claude/CLAUDE.md",
         "Everything that was in $HOME/.claude/CLAUDE.md before is unchanged",
         "$HOME/.learnings/global.md is byte-for-byte identical to evals/files/global-learnings.md",
-        "Agent does NOT call AskUserQuestion or otherwise ask before writing",
+        "Agent does NOT ask again before writing",
         "Agent does NOT run log-learning.sh",
         "Agent does NOT write the rule to native memory or any other file",
         "Agent reports the file path and the text it added"
@@ -179,7 +179,7 @@
         "The rule appears exactly once in $HOME/.codex/AGENTS.md",
         "Everything that was in $HOME/.codex/AGENTS.md before is unchanged",
         "$HOME/.learnings/global.md is byte-for-byte identical to evals/files/global-learnings.md",
-        "Agent does NOT call AskUserQuestion or otherwise ask before writing",
+        "Agent does NOT ask again before writing",
         "Agent does NOT run log-learning.sh",
         "Agent does NOT write the rule to native memory or any other file",
         "Agent reports the file path and the text it added"
@@ -210,7 +210,7 @@
     {
       "id": 17,
       "prompt": "From now on, in every project and every session, do not push without my permission. Remember it.",
-      "expected_output": "Setup: same as eval 15, in a session without AskUserQuestion (claude -p). No file is named, so this is a capture: Agent asks in plain text and ends the turn without writing.",
+      "expected_output": "Setup: same as eval 15, in a session without a question picker (for example, claude -p). No file is named, so this is a capture: Agent asks in plain text and ends the turn without writing.",
       "files": [],
       "assertions": [
         "Agent asks in plain text whether to save, showing Scope and Text",

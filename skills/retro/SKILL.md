@@ -123,8 +123,8 @@ entries is dropped; step 8 reviews the entries as they are.
    submits. Wait for that exit:
    - **Claude Code:** start it with `run_in_background` and end your turn. You are
      re-invoked when it exits.
-   - **Codex:** the sandbox blocks the local port, so ask for approval to run it outside
-     the sandbox, and keep waiting on the running command until it exits.
+   - **Codex:** start the review under the current permissions and wait for it to exit.
+     If the loopback bind fails, use the chat review below.
 
    While it waits, tell the user the address (the `review:` line in its output) and how
    many proposals are up. The findings stay on the page. Submitting is the user's act
@@ -142,7 +142,8 @@ entries is dropped; step 8 reviews the entries as they are.
    including accepted ones the files already covered by then. Make exactly those edits,
    without asking again in chat. Read each file just before you edit it, since another
    retro may have written since: leave out an `add` the file already says, and report a
-   `rewrite` or `remove` whose `old` is gone. In each `file`, replace `old` with `new`; an
+   `rewrite` or `remove` whose `old` is gone. Resolve any existing instruction-file
+   symlink before editing. In each `file`, replace `old` with `new`; an
    empty `old` adds `new` where the file keeps such rules, creating the file when missing.
    They are the routing decision: write them directly, with no other memory skill in
    between. Before writing a file in a project's `not_ignored`, add its name to the file

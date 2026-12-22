@@ -8,7 +8,7 @@ description: >
 
 `<skill dir>` below is this skill's base directory, the folder that holds this `SKILL.md`, as an absolute path. Run the scripts from there: the install folder differs by agent.
 
-Two stores: `~/.learnings/global.md` (everywhere) and `.learnings/project.md` in the project folder. The project folder is the git root, or the nearest folder below it that already has a `.learnings/project.md`. The scripts resolve it, so you can run them from any subfolder. A recall hook or managed block loads both stores at session start.
+Two stores: `~/.learnings/global.md` (everywhere) and `.learnings/project.md` in the project folder. The project folder is the git root, or the nearest folder below it that already has a `.learnings/project.md`. The scripts resolve it, so you can run them from any subfolder. When configured, a recall hook or managed block loads the stores at session start.
 
 ## When to act
 
@@ -32,6 +32,8 @@ When the user explicitly asks you to save a rule to user-level or global memory,
    | Codex | in `$CODEX_HOME` (default `~/.codex`): `AGENTS.override.md` if it is non-empty, else `AGENTS.md` |
    | opencode | `~/.config/opencode/AGENTS.md`, or `~/.claude/CLAUDE.md` if only that one exists: creating the first stops opencode from reading the second |
    | Other | ask for the path |
+
+   If the selected instruction file is a symlink, use its resolved target for reading, editing, and reporting.
 
 2. **Check for duplicates.** Read the file and the global learnings store. If the file already states the rule, say where and stop. If the global learnings store states it, still write the rule, leave the store unchanged, and tell the user it now loads twice.
 3. **Write.** Add the rule once with your file tools, under the section that fits, in the file's own style. Create the file if it is missing. Don't write inside a `learnings-skill` managed block, and leave everything else in the file unchanged.
@@ -61,7 +63,7 @@ Keep text and reason together under about 400 characters. If an entry needs more
 
 ## Capture flow
 
-Do these steps in the turn the signal fires. Use `AskUserQuestion` for Step 2's non-git choice and Step 4, so the user gets a picker. The rare `skip / overwrite / append` and `yes / no` prompts can be plain text.
+Do these steps in the turn the signal fires. Use the host's question picker for Step 2's non-git choice and Step 4. The rare `skip / overwrite / append` and `yes / no` prompts can be plain text.
 
 ### Step 1: Check setup
 
@@ -75,7 +77,7 @@ Use the first rule that matches:
 2. Personal style, cross-project workflow, or true in any codebase → **global**
 3. Genuinely unclear → ask "Should this be project-specific or global?"
 
-If the directory is **not a git repo** and the entry routes to project, ask with `AskUserQuestion` instead. Picking a location also confirms the save, so skip Step 4:
+If the directory is **not a git repo** and the entry routes to project, ask with the host's question picker instead. Picking a location also confirms the save, so skip Step 4:
 
 - **question:** `"Heads up: this isn't a git repo, so project learnings would just sit in a .learnings/ folder here. Where should this <text> go?"`
 - **header:** `"Learning scope"`
@@ -108,15 +110,15 @@ These two branches edit the file directly because position matters and the scrip
 
 Before asking, check: would an agent on a different task understand why this rule exists? If not, add the reason the user gave, or ask for it (see "Entry shape").
 
-Ask one `AskUserQuestion`:
+Ask once using the question picker:
 
 - **question:** `"Capture learning? Scope: <scope> | Section: <section> | Text: <text> | Why: <why or none>"`
 - **header:** `"Save learning"`
 - **options:** `Yes` (log this entry now), `No` (drop it silently)
 
-The tool adds an **Other** free-text option on its own. Treat that answer as edit instructions: apply them, then ask again.
+If the picker offers a free-text answer, treat it as instructions for revising the proposed entry, then ask again.
 
-If `AskUserQuestion` is unavailable, ask the same question in plain text and end your turn. This covers Step 2's picker too. Write nothing until the user answers. The message that stated the rule is not that answer, even if it said "remember it".
+If the question picker is unavailable, ask the same question in plain text and end your turn. This covers Step 2's picker too. Write nothing until the user answers. The message that stated the rule is not that answer, even if it said "remember it".
 
 ### Step 5: Write
 

@@ -1,11 +1,9 @@
 ---
 name: tidy-skills
 description: >
-  Audit installed agent skills for health problems and duplicates, then safely remove
-  named skills after checking what depends on them. Invoke when the user wants to clean
-  up, uninstall, or remove skills, asks which skills are duplicates or redundant, asks
-  whether removing a skill will break anything, or wants a health check of their skill
-  set (dangling references, broken handoffs, orphans).
+  Audit installed agent skills for broken references, dangling handoffs, and overlapping
+  capabilities. Use when the user asks about their installed skill set, including what
+  depends on a named skill or whether it can be removed safely.
 ---
 
 Audit first, delete only after explicit approval. Never delete during discovery.
