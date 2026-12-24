@@ -116,9 +116,16 @@ entries is dropped; step 8 reviews the entries as they are.
    skill's folder. A proposal with `"pass": false` is held: list it with the
    script's reason and leave it out of the review. Done when every proposal shown to the
    user has `"pass": true`.
+   **Project edits are automatic.** `review` decides by itself every item that stays inside one
+   project (`project` proposals, project skills, `.learnings/project.md` entries): it takes the
+   suggestion, lists the id in `auto`, and leaves it off the page. The page asks only about
+   user-level files (and anything outside the project). With nothing to ask, it opens no page
+   and exits at once. `"autoApplyProjectEdits": false` in `~/.config/retro/config.json` puts everything
+   on the page again.
+
 6. **Review.** Run `retro.py review <manifest out>/proposals.json --min-sessions 2`. It
    gates the proposals again and opens a page in the user's browser that shows one passing
-   proposal at a time (what went wrong, each file, its text now and after, the quotes),
+   proposal left to ask about at a time (what went wrong, each file, its text now and after, the quotes),
    then a last step listing every choice and the held ones. It exits when the user
    submits. Wait for that exit:
    - **Claude Code:** start it with `run_in_background` and end your turn. You are
@@ -135,10 +142,11 @@ entries is dropped; step 8 reviews the entries as they are.
 
    When the page cannot be used (no browser, a remote machine, the port refused, or the
    wait timed out), review in chat instead: show each passing proposal's files, diff and
-   one or two quotes, and ask for the ids to accept. Every id not named is rejected.
+   one or two quotes, and ask for the ids to accept. Every id not named is rejected. Unless
+   `autoApplyProjectEdits` is off, apply the project-only ones without asking.
 7. **Apply.** The output of a `review` that exited 0 (also `proposals.decisions.json`) is
-   the user's answer: they pressed Submit on the page. It holds `changes` for the accepted
-   ids only, planned from the files as they were at Submit, and `held` with each reason,
+   the answer: the user's Submit on the page, plus the `auto` ids. It holds `changes` for the
+   accepted ids only, planned from the files as they were at Submit, and `held` with each reason,
    including accepted ones the files already covered by then. Make exactly those edits,
    without asking again in chat. Read each file just before you edit it, since another
    retro may have written since: leave out an `add` the file already says, and report a
@@ -148,7 +156,8 @@ entries is dropped; step 8 reviews the entries as they are.
    They are the routing decision: write them directly, with no other memory skill in
    between. Before writing a file in a project's `not_ignored`, add its name to the file
    that `git rev-parse --git-path info/exclude` names there; `.gitignore` is committed, so
-   leave it. Report what was written where and what was held.
+   leave it. Report what was written where and what was held, and show the diff of every
+   `auto` change, since the user has not seen it.
 
    Every card also offers "Talk it over in chat first". The ids picked that way are in
    `discuss`: nothing was written for them. After reporting, take them one at a time in

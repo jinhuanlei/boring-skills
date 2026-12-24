@@ -413,6 +413,41 @@ def test_review_page_collects_only_the_users_choices(tmp):
     assert not os.path.exists(decisions), "an earlier run's answers must not survive"
 
 
+def test_project_edits_skip_the_page(tmp):
+    tmp = os.path.realpath(tmp)
+    repo, cfg = os.path.join(tmp, "repo"), os.path.join(tmp, "claude")
+    os.makedirs(os.path.join(repo, ".learnings"))
+    os.makedirs(os.path.join(cfg, "projects"))
+    store = os.path.join(repo, ".learnings", "project.md")
+    glob_store = os.path.join(tmp, ".learnings", "global.md")
+    line_ = "- [2026-01-01] (claude-code) use pnpm"
+    open(store, "w").write(line_ + "\n")
+    env = {**os.environ, "HOME": tmp, "CLAUDE_CONFIG_DIR": cfg, "CODEX_HOME": os.path.join(tmp, "no-codex")}
+    delete = [{"file": store, "old": line_ + "\n", "new": ""}]
+    def entry(eid, suggest, **edits):
+        return {"id": eid, "file": store, "text": line_, "why": "checked", "edits": {"keep": [], **edits},
+                "default": "keep", "suggest": suggest}
+    path = os.path.join(tmp, "learnings.json")
+    json.dump({"entries": [entry("L1", "delete", delete=delete), entry("L2", "keep")]}, open(path, "w"))
+    args = [sys.executable, os.path.join(HERE, "retro.py"), "review", path, "--no-open", "--timeout", "1"]
+    done = subprocess.run(args, env=env, capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0 and "review: http" not in done.stderr, done.stderr
+    result = json.loads(done.stdout)
+    assert result["auto"] == ["L1", "L2"] and list(result["changes"]) == ["L1"], result
+
+    # A move to the global store is the user's call.
+    move = delete + [{"file": glob_store, "old": "", "new": line_}]
+    json.dump({"entries": [entry("L1", "move", move=move)]}, open(path, "w"))
+    asked = subprocess.run(args, env=env, capture_output=True, text=True, timeout=30)
+    assert asked.returncode != 0 and "nothing is accepted" in asked.stderr, asked.stderr
+
+    os.makedirs(os.path.join(tmp, ".config", "retro"))
+    open(os.path.join(tmp, ".config", "retro", "config.json"), "w").write('{"autoApplyProjectEdits": false}')
+    json.dump({"entries": [entry("L1", "delete", delete=delete)]}, open(path, "w"))
+    off = subprocess.run(args, env=env, capture_output=True, text=True, timeout=30)
+    assert off.returncode != 0 and "nothing is accepted" in off.stderr, off.stderr
+
+
 def item(payload, kind="response_item"):
     return json.dumps({"type": kind, "timestamp": "2026-12-01T00:00:00Z", "payload": payload})
 
@@ -612,6 +647,8 @@ if __name__ == "__main__":
         test_machine_without_claude_code_gets_only_agents_files(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_review_page_collects_only_the_users_choices(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_project_edits_skip_the_page(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_reads_codex_sessions(tmp)
     with tempfile.TemporaryDirectory() as tmp:

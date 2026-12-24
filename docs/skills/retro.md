@@ -1,6 +1,6 @@
 # retro
 
-A retrospective over your Claude Code and Codex sessions. It reads what actually happened (corrections you made, rules the agent ignored, mistakes no rule covers, tool calls that failed before the agent found what worked) and proposes a few small edits to your memory files. Every proposed edit carries verbatim quotes from real sessions, and a script checks those quotes against the raw transcripts before you see anything. Nothing is written until you accept it.
+A retrospective over your Claude Code and Codex sessions. It reads what actually happened (corrections you made, rules the agent ignored, mistakes no rule covers, tool calls that failed before the agent found what worked) and proposes a few small edits to your memory files. Every proposed edit carries verbatim quotes from real sessions, and a script checks those quotes against the raw transcripts before you see anything. Edits to user-level files are written only after you accept them; edits that stay inside a project are [applied automatically](#automatic-project-edits).
 
 Inspired by [backpass](https://github.com/kunchenguid/backpass), reduced to the core loop: reads Claude Code and Codex sessions, no API keys, no extra CLI, and only skills you own are ever edited.
 
@@ -18,7 +18,7 @@ Requires Python 3 (stdlib only), `git` and a browser. The installer asks which a
 
 ## Commands
 
-| Command | Reads | Writes (after you accept) |
+| Command | Reads | Writes |
 |---|---|---|
 | `/retro` | This conversation, up to where you typed `/retro` | The current project's [instruction files](#where-each-lesson-is-written), your global instruction files |
 | `/retro batch [7d]` | This repository's sessions from the last 7 days | Same as above, then a [review of your learnings](#learnings-review) |
@@ -63,6 +63,28 @@ Each finding is about **you** (how you want any agent to work), **the project** 
 - A root that is not a git repository (such as a folder of repos) is its own project. Its `CLAUDE.local.md` may load in the repos below it too, so treat that file as close to user scope.
 - **Skill** goes to that skill's own files, but only when the skill is yours (see below). The edit is made at the skill's real path, so a skill symlinked from your repo changes in that repo. For any other skill, the lesson is reported as a note naming the skill.
 
+### Automatic project edits
+
+The `autoApplyProjectEdits` setting decides whether edits that stay inside one project need your review.
+
+Set it in `~/.config/retro/config.json`. It applies to every project.
+
+```json
+{"autoApplyProjectEdits": false}
+```
+
+| `autoApplyProjectEdits` | Project edits | User-level edits |
+|---|---|---|
+| `true` (default) | Applied with the suggested choice, without asking. The session shows you the diff afterwards | Asked on the review page |
+| `false` | Asked on the review page | Asked on the review page |
+
+- **Project edits** are project lessons, edits to a project's own skills, and `.learnings/project.md` entries. This includes deleting a stale entry.
+- **User-level edits** are anything that touches a file your agents load everywhere, such as your global instruction files or `~/.learnings/global.md`. Moving a project entry to the global store is one, so it is asked.
+- A proposal still has to pass the quote check before it is applied.
+- With [`localMode`](#local-mode) off, automatic project edits go to the committed `CLAUDE.md` and `AGENTS.md`.
+- When the review page times out, nothing is applied, automatic edits included.
+- The value must be `true` or `false`. Anything else stops the script with an error.
+
 ### Local mode
 
 Set in `~/.config/retro/config.json`. It applies to every project.
@@ -82,7 +104,7 @@ Everything else that loads into a session is read as **context** and never edite
 
 ### Learnings review
 
-A batch ends by showing every entry in your learnings stores, one at a time, if you use auto-learnings. Each comes with what the check found and a suggestion, and you choose: keep, reword, move between global and project, move into your instruction files (your global ones for a global entry, the project's files for a project entry), move to its own file read only when needed, or delete. Every choice shows the exact edit it makes, file by file, before you pick it. An entry you do not decide stays as it is. You approved these entries when they were saved, so they need no session quotes.
+A batch ends by checking every entry in your learnings stores; those on the page come one at a time, if you use auto-learnings. Each comes with what the check found and a suggestion, and you choose: keep, reword, move between global and project, move into your instruction files (your global ones for a global entry, the project's files for a project entry), move to its own file read only when needed, or delete. Every choice shows the exact edit it makes, file by file, before you pick it. An entry you do not decide stays as it is. You approved these entries when they were saved, so they need no session quotes.
 
 With `--all-projects`, only projects with sessions in that time span are reviewed. Only the store at a repository's root is read; one in a subfolder is missed.
 
@@ -192,9 +214,9 @@ The findings open on a page in your browser instead of filling the chat. `retro.
 
 - One decision at a time, with numbered steps at the top to jump between them. Each reads top to bottom: what went wrong, the edit (each file it touches, the text now and the text after, with the changed words marked), the quotes behind it (folded, marked "You said" or "The agent said"), and your choices.
 - Every card also offers "Talk it over in chat first", for when you are not sure a lesson is a pattern or a one-off. Picking it opens a box for a question or an instruction ("is this a one-off?", "add it, but only for evals"). Nothing is written for that card; after you finish, the session starts from your note in chat and writes only what you ask for.
-- Each choice says what it does and to which files ("Adds it to ~/.claude/CLAUDE.md"). Picking one shows its edit. Before you pick, the suggestion is shown. A step you skip counts as no change.
+- Each choice says what it does and to which files ("Adds it to ~/.claude/CLAUDE.md"). Picking one shows its edit. The suggestion starts selected, so a step you skip takes it. Keys: ← → move between steps, 1-9 choose, Enter goes to the next step or finishes (Cmd/Ctrl+Enter from the note box).
 - The last step lists every change grouped by file, the rest under "No change", and the proposals the gate held, with the reason. Its button says what will happen ("Apply 1 change and finish" or "Finish, change nothing"). Your session then wakes up, applies only what you accepted, and reports what it wrote. The files are read again when you submit, so a rule that another review wrote meanwhile is not written twice; it is reported as skipped.
-- The [learnings review](#learnings-review) uses the same page, with every saved entry as a step.
+- The [learnings review](#learnings-review) uses the same page, with each saved entry you are asked about as a step.
 
 The page is one fixed file, [`assets/review.html`](../../skills/retro/assets/review.html), filled with data at run time. Its address holds a random token, the server takes a submit only from that page, and it stops after one submit, or after 24 hours with nothing accepted. The page itself never edits files.
 

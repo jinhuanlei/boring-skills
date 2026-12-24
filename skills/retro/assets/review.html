@@ -253,18 +253,20 @@ async function main() {
   const proposals = items.every(item => item.choices.includes("accept"));
   const noun = proposals ? "Change" : "Rule";
   const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
-  const answers = {}, notes = {};
+  // The suggestion starts selected, so agreeing with it is just Enter.
+  const answers = Object.fromEntries(items.map(item => [item.id, item.suggest || item.default])), notes = {};
   const chosen = item => answers[item.id] || item.default;
   const changed = () => items.filter(item => ![item.default, "discuss"].includes(chosen(item)));
   const talk = () => items.filter(item => chosen(item) === "discuss");
-  let step = 0, sent = false;
+  let step = 0, sent = false, touched = false;
 
   $("title").textContent = document.title = title;
   $("ask").textContent = !proposals ? "Check the rules your agent has saved"
     : items.length === 1 ? "Should your agent remember this?" : "Should your agent remember these?";
   $("summary").textContent = `${plural(items.length, noun.toLowerCase())}, one at a time.`
     + (proposals ? " A rule you add is read by your agent in every new session." : "")
-    + " Nothing is written until you finish on the last step.";
+    + " The suggested choice is already selected. Nothing is written until you finish on the last step."
+    + " Keys: ← → to move, 1-9 to choose, Enter for next or finish.";
 
   function card(item, n) {
     const view = el("div", {class: "preview"});
@@ -273,7 +275,7 @@ async function main() {
     const options = el("fieldset", {class: "options"},
       el("legend", {}, "Your decision"),
       order.map(choice => el("label", {class: "option"},
-        el("input", {type: "radio", name: item.id, value: choice}),
+        el("input", {type: "radio", name: item.id, value: choice, ...(choice === answers[item.id] && {checked: ""})}),
         el("span", {},
           el("span", {class: "name"}, labelFor(choice, item)),
           choice === item.suggest && el("span", {class: "suggested"}, "Suggested"),
@@ -286,6 +288,7 @@ async function main() {
     note.hidden = true;
     options.addEventListener("change", event => {
       answers[item.id] = event.target.value;
+      touched = true;
       note.hidden = event.target.value !== "discuss";
       if (!note.hidden) box.focus();
       show(); refresh();
@@ -312,7 +315,7 @@ async function main() {
   function line(item) {
     const n = items.indexOf(item);
     const jump = el("button", {type: "button", class: "link"}, `${noun} ${n + 1}: `,
-      answers[item.id] ? labelFor(chosen(item), item) : proposals ? "not decided, so not added" : "not decided, so kept as is");
+      labelFor(chosen(item), item));
     jump.onclick = () => go(n);
     const asked = chosen(item) === "discuss" && (notes[item.id] || "").trim();
     return el("li", {}, jump, el("p", {class: "small mute text"}, ruleOf(item)),
@@ -352,12 +355,12 @@ async function main() {
       if (k === step) pill.setAttribute("aria-current", "step");
       else pill.removeAttribute("aria-current");
       if (!item) return;
-      pill.dataset.state = !answers[item.id] ? "open" : chosen(item) === "discuss" ? "talk"
+      pill.dataset.state = chosen(item) === "discuss" ? "talk"
         : chosen(item) !== item.default ? "changed" : "same";
-      pill.setAttribute("aria-label", `${noun} ${k + 1}: ${answers[item.id] ? labelFor(chosen(item), item) : "not decided"}`);
+      pill.setAttribute("aria-label", `${noun} ${k + 1}: ${labelFor(chosen(item), item)}`);
     });
     $("back").style.visibility = step ? "visible" : "hidden";
-    $("status").textContent = last ? "" : `${items.filter(item => answers[item.id]).length} of ${items.length} decided`;
+    $("status").textContent = last ? "" : `${step + 1} of ${items.length}`;
     $("next").textContent = !last ? (step === items.length - 1 ? "Review and finish" : "Next")
       : count ? `Apply ${plural(count, "change")} and finish` : "Finish, change nothing";
   }
@@ -373,7 +376,7 @@ async function main() {
   }
 
   // A reload would silently drop every choice made so far.
-  addEventListener("beforeunload", event => { if (Object.keys(answers).length && !sent) event.preventDefault(); });
+  addEventListener("beforeunload", event => { if (touched && !sent) event.preventDefault(); });
   $("back").onclick = () => go(step - 1);
   $("next").onclick = async () => {
     if (step < items.length) return go(step + 1);
@@ -397,7 +400,25 @@ async function main() {
       $("status").textContent = `Not sent (${error.message}). If this repeats, review in your session instead.`;
     }
   };
-  go(0, false);
+  addEventListener("keydown", event => {
+    const {key, target} = event;
+    if (sent || event.altKey || event.shiftKey) return;
+    // In the note box arrows and Enter edit the text; Cmd/Ctrl+Enter moves on.
+    const typing = target.tagName === "TEXTAREA", command = event.metaKey || event.ctrlKey;
+    if (command ? key !== "Enter" : typing) return;
+    if (key === "ArrowLeft" || key === "ArrowRight") {
+      event.preventDefault();  // or a focused radio would change the choice
+      const to = step + (key === "ArrowLeft" ? -1 : 1);
+      if (to >= 0 && to <= items.length && !$("next").disabled) go(to);
+    } else if (key === "Enter") {
+      if (["BUTTON", "SUMMARY"].includes(target.tagName)) return;  // Enter already presses these
+      event.preventDefault();
+      if (!event.repeat) $("next").click();  // a held key must not run through to Submit
+    } else if (/^[1-9]$/.test(key)) {
+      cards[step]?.querySelectorAll("input")[key - 1]?.click();
+    }
+  });
+  go(0);
   $("bar").hidden = false;
 }
 

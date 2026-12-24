@@ -11,7 +11,8 @@ Stdlib only. Reads ~/.claude/projects (and $CLAUDE_CONFIG_DIR/projects) and the 
 under ~/.codex (or $CODEX_HOME); writes only under --out and next to the file given to
 `review`, which also serves a page on 127.0.0.1 until the user submits it. ~/.config/retro/config.json takes
 `localMode` (default true: project lessons go to uncommitted local files, false: to the shared
-CLAUDE.md and AGENTS.md) and two lists of skill names or folders holding skills: `exclude`
+CLAUDE.md and AGENTS.md), `autoApplyProjectEdits` (default true: edits that stay inside a project skip the
+review page) and two lists of skill names or folders holding skills: `exclude`
 (never editable) and `include` (when set, only these can be editable).
 """
 import argparse, functools, glob, http.server, json, os, re, secrets, subprocess, sys, tempfile, threading, time
@@ -343,8 +344,9 @@ def read_config():
         raise SystemExit(f"{config}: {e}")
     if not isinstance(data, dict):
         raise SystemExit(f"{config}: must be a JSON object")
-    if not isinstance(data.get("localMode", True), bool):
-        raise SystemExit(f"{config}: localMode must be true or false")
+    for key in ("localMode", "autoApplyProjectEdits"):
+        if not isinstance(data.get(key, True), bool):
+            raise SystemExit(f"{config}: {key} must be true or false")
     for key in ("exclude", "include"):
         value = data.get(key)
         # A bare string would be read letter by letter, and its "/" would match every skill.
@@ -842,6 +844,26 @@ def review_items(data, min_sessions):
     return items, held
 
 
+def project_only(item, proposal):
+    """True when the item and every suggested edit stay inside one project, so `autoApplyProjectEdits`
+    may decide it. A file the user's agents load everywhere is never a project file."""
+    if proposal:
+        root = proposal.get("project") and git_root(os.path.expanduser(proposal["project"]))
+        if proposal.get("scope") not in ("project", "skill") or not root:
+            return False
+        paths = []
+    else:
+        store = os.path.realpath(os.path.expanduser(item["file"]))
+        if not store.endswith(os.sep + os.path.join(".learnings", "project.md")):
+            return False
+        root, paths = os.path.dirname(os.path.dirname(store)), [store]
+    paths += [os.path.expanduser(c["file"]) for c in item["edits"][item["suggest"] or item["default"]]]
+    homes = [os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude", codex_dir(), "~/.agents", "~/.learnings"]
+    everywhere = {os.path.realpath(f) for f in user_files()}
+    return all(inside(p, root) and os.path.realpath(p) not in everywhere
+               and not any(inside(p, os.path.expanduser(h)) for h in homes) for p in paths)
+
+
 def serve_review(page, stem, timeout, open_browser):  # -> (choices, notes)
     """Show `page` on a one-off local server until the user submits; returns their choice per
     item. Approvals lead to file edits, so only this run's page may send them: the server
@@ -929,14 +951,18 @@ def cmd_review(args):
         if os.path.exists(stale):
             os.remove(stale)
     items, held = review_items(data, args.min_sessions)
-    page = {"title": data.get("title") or "retro", "items": items, "held": held}
-    choices, notes = serve_review(page, stem, args.timeout, not args.no_open) if items else ({}, {})
-    result = {"choices": choices, "changes": {}, "held": [{"id": h["id"], "reason": h["reason"]} for h in held],
+    proposals = {p.get("id"): p for p in data.get("proposals") or []}
+    entries = {e.get("id"): e for e in data.get("entries") or []}
+    auto = {i["id"]: i["suggest"] or i["default"] for i in items
+            if read_config().get("autoApplyProjectEdits", True) and project_only(i, proposals.get(i["id"]))}
+    asked = [i for i in items if i["id"] not in auto]
+    page = {"title": data.get("title") or "retro", "items": asked, "held": held}
+    choices, notes = serve_review(page, stem, args.timeout, not args.no_open) if asked else ({}, {})
+    choices.update(auto)
+    result = {"choices": choices, "auto": list(auto), "changes": {}, "held": [{"id": h["id"], "reason": h["reason"]} for h in held],
               DISCUSS: [i["id"] for i in items if choices[i["id"]] == DISCUSS],
               # The user's own words, typed on the page: a question to answer or an instruction to follow.
               "notes": notes}
-    proposals = {p.get("id"): p for p in data.get("proposals") or []}
-    entries = {e.get("id"): e for e in data.get("entries") or []}
     for i in items:
         choice = choices[i["id"]]
         if choice in (i["default"], DISCUSS):
