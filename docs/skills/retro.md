@@ -44,7 +44,7 @@ A batch reads both agents' sessions, whichever one you run it from. Narrow it wi
 
 The source picks what is read. Lessons are still written for every installed agent. A Codex session is graded against the files Codex loads (`AGENTS.md`), not against `CLAUDE.md`, which it never saw. Subagent and internal Codex sessions are skipped, as are compressed `.jsonl.zst` ones. ChatGPT web chats are not on your disk and are not read.
 
-The Codex session format was taken from the [Codex source](https://github.com/openai/codex) and tested on made-up files only, not on sessions from a real Codex install.
+Session reading was checked on rollouts written by Codex CLI 0.180.0 (terminal and `codex exec`, both tool styles) with a stand-in model. A retro over real working sessions has not been run yet.
 
 ### Which sessions count as "this project"
 

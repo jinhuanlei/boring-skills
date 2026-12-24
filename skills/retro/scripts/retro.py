@@ -154,15 +154,16 @@ def dicts(value):
 
 
 def codex_failed(out):
-    """True when a Codex tool output reports a non-zero exit: older rollouts wrap the output
-    as JSON with `metadata.exit_code`, newer ones start with an exit-code line."""
+    """True when a Codex tool output itself reports a non-zero exit: older rollouts wrap the
+    output as JSON with `metadata.exit_code`, newer ones put an exit-code line above `Output:`."""
     text = str(out or "")
     try:
         data = json.loads(text)
         code = data.get("metadata", {}).get("exit_code") if isinstance(data, dict) else None
         return isinstance(code, int) and code != 0
     except ValueError:
-        return bool(re.match(r"\s*(Exit code:|Process exited with code) *[1-9]", text))
+        header = text.split("\nOutput:", 1)[0]
+        return bool(re.search(r"^(Exit code:|Process exited with code) *[1-9]", header, re.M))
 
 
 def read_codex_session(path):
@@ -173,6 +174,7 @@ def read_codex_session(path):
     events = []
     meta = {"cwd": None, "entrypoint": None, "self": False, "first": None, "last": None, "links": {sid},
             "skills": set(), "thread": None, "internal": False}
+    command_failed = False  # set by a command record, applied to the next tool output
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
@@ -199,6 +201,11 @@ def read_codex_session(path):
             elif kind == "event_msg":
                 # Older rollouts save `user_message`, paginated ones a `UserMessage` item.
                 item = p["item"] if isinstance(p.get("item"), dict) else {}
+                if what == "item_completed" and item.get("type") == "CommandExecution":
+                    # Under code mode the tool output is only what the model's script printed,
+                    # so this record is where the exit code is.
+                    command_failed = command_failed or item.get("exit_code") not in (0, None)
+                    continue
                 if what == "user_message":
                     text = str(p.get("message") or "")
                 elif what == "item_completed" and item.get("type") == "UserMessage":
@@ -230,7 +237,8 @@ def read_codex_session(path):
                 out = p.get("output")
                 if isinstance(out, list):
                     out = "\n".join(x.get("text", "") for x in dicts(out))
-                events.append(("tool_error" if codex_failed(out) else "tool_result", str(out or "")))
+                events.append(("tool_error" if command_failed or codex_failed(out) else "tool_result", str(out or "")))
+                command_failed = False
     return events, meta
 
 

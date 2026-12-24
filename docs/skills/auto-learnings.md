@@ -148,7 +148,7 @@ Setup loads both learnings files into context automatically:
 | Agent | Mechanism |
 |-------|-----------|
 | Claude Code | Two `SessionStart` hooks, `scripts/recall.sh --scope global` and `--scope project` (main session only, not subagents) |
-| Codex | The same two hooks with `SessionStart` added; trust them once with `/hooks` (not yet tested on a real Codex) |
+| Codex | The same two hooks with `SessionStart` added; trust them once with `/hooks`. Until then they are skipped, and `codex exec` says nothing about it |
 | opencode | `scripts/opencode-plugin.js` plugin, linked into `~/.config/opencode/plugins/`; re-reads the files on every turn |
 | Other | Managed text block in the agent's config file |
 

@@ -50,6 +50,8 @@ def test_marks_failed_tool_calls(tmp):
     for out, failed in (('{"output": "no such file", "metadata": {"exit_code": 1}}', True),
                         ('{"output": "ok", "metadata": {"exit_code": 0}}', False),
                         ("Exit code: 2\nWall time: 0.1 seconds\nOutput:\nboom", True),
+                        ("Chunk ID: c2\nWall time: 0.1 seconds\nProcess exited with code 2\nOutput:\nboom", True),
+                        ("Chunk ID: c2\nProcess exited with code 0\nOutput:\nExit code: 2", False),
                         ("Process exited with code 0", False), ("Exit code: 0\nok", False), ("plain text", False)):
         assert retro.codex_failed(out) is failed, out
 
@@ -463,6 +465,14 @@ def test_reads_codex_sessions(tmp):
                       ("tool_use", 'exec_command {"cmd": "make"}'), ("tool_result", "migration missing"),
                       ("user", "and pin the node version")], events
     assert meta["cwd"] == repo and meta["skills"] == {"mine"} and not meta["self"] and not meta["internal"]
+
+    # Code mode: the script's output hides the exit code, the command record has it.
+    ran = lambda code: item({"type": "item_completed", "item": {"type": "CommandExecution", "exit_code": code}},
+                            "event_msg")
+    script = [item({"type": "custom_tool_call", "name": "exec", "input": "text(r.output)"})]
+    output = [item({"type": "custom_tool_call_output", "output": [{"type": "input_text", "text": "boom"}]})]
+    coded = rollout("t8", [*script, ran(2), ran(0), *output, *script, ran(0), *output], folder=tmp)
+    assert [r for r, _ in retro.read_codex_session(coded)[0]] == ["tool_use", "tool_error", "tool_use", "tool_result"]
 
     rollout("t2", [*said("you skipped the migration before tests", True), *said("again, run it first", True)])
     rollout("t3", [*said("run the migration before tests"), *said("fork turn")], forked_from_id="t1")
