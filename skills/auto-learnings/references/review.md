@@ -43,8 +43,6 @@ Read this when the user asks to review their learnings. Review is maintenance: i
    <!-- last reviewed: YYYY-MM-DD -->
    ```
 
-   If you are Claude Code, also apply deletions and moves to any matching native memory file, as in Delete.
-
 ## Format conversion
 
 Files in the older v1 format (one line per entry) stay valid. Offer to convert them to v2 (wrapped lines, a `Why:` line, blank lines between entries) only if the user asks, or if they complain about readability. Don't invent a reason for an entry that has none: leave out the `Why:` line.

@@ -6,7 +6,7 @@ Read this when the user asks to migrate learnings or import notes, a `CLAUDE.md`
 
 1. **Find the source.** Use the path the user gives, or check common ones: `~/.claude/CLAUDE.md`, old-format `~/.learnings/*.md`, project notes.
 
-2. **Extract items.** Pull individual knowledge items from the source. Skip anything between `<!-- BEGIN learnings-skill ... -->` and `<!-- END learnings-skill ... -->`, and skip the `~/.claude/rules/auto-learnings.md` reverse pointer. They are this skill's own wiring; importing them turns a recall instruction into a fake learning.
+2. **Extract items.** Pull individual knowledge items from the source. Skip anything between `<!-- BEGIN learnings-skill ... -->` and `<!-- END learnings-skill ... -->`, and skip the `~/.claude/rules/auto-learnings.md` rule file. They are this skill's own wiring; importing them turns a recall instruction into a fake learning.
 
 3. **Classify.** Give each item a section and a scope, using the routing rules in `SKILL.md`. Put items that don't fit cleanly into an **Unclassified** bucket.
 

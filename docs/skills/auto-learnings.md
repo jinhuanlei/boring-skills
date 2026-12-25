@@ -141,6 +141,14 @@ Lines wrap at 100 columns, with a blank line between entries. Older one-line (v1
 
 ---
 
+## Built-in agent memory
+
+auto-learnings and an agent's own memory (such as Claude Code's `memory/` folder) are independent. Each saves by its own rules, and neither checks, copies to, or deletes from the other. The same fact can be in both, and deleting it from one leaves the other alone. Learnings are the part that every agent with recall set up can read.
+
+If you ran setup before this change, delete the line "Before writing a memory file, invoke the `auto-learnings` skill to route scope." from `~/.claude/rules/auto-learnings.md`, or run setup again.
+
+---
+
 ## Recall
 
 Setup loads both learnings files into context automatically:

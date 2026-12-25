@@ -1,7 +1,7 @@
 ---
 name: auto-learnings
 description: >
-  Persistent cross-session memory for coding work: saves corrections, preferences, project facts, and debug insights to markdown (~/.learnings/ and ./.learnings/). ALWAYS invoke when the user manages memory or learnings: "set up learnings", "show" or "list my learnings", "review my learnings", "forget X" or "remove that from learnings", "update user-level memory", "migrate" / "import my notes or CLAUDE.md into learnings". ALSO invoke to capture knowledge mid-session: the user corrects you ("no, use X not Y", "we use yarn not npm"), states a preference ("always use...", "I prefer...", "don't do..."), reveals a durable project fact (paths, conventions, where things live), or shares a hard-won debug insight. Propose logging it even if they never say "remember", "learning", or "memory". When unsure whether something is worth persisting, consult this skill. If you are about to record something in your own built-in memory store, invoke this skill first: it routes scope so the two stores don't drift apart.
+  Persistent cross-session memory for coding work: saves corrections, preferences, project facts, and debug insights to markdown (~/.learnings/ and ./.learnings/). ALWAYS invoke when the user manages memory or learnings: "set up learnings", "show" or "list my learnings", "review my learnings", "forget X" or "remove that from learnings", "update user-level memory", "migrate" / "import my notes or CLAUDE.md into learnings". ALSO invoke to capture knowledge mid-session: the user corrects you ("no, use X not Y", "we use yarn not npm"), states a preference ("always use...", "I prefer...", "don't do..."), reveals a durable project fact (paths, conventions, where things live), or shares a hard-won debug insight. Propose logging it even if they never say "remember", "learning", or "memory". When unsure whether something is worth persisting, consult this skill. Independent of your own built-in memory: using one never replaces, blocks, or changes the other.
 ---
 
 # auto-learnings
@@ -9,6 +9,8 @@ description: >
 `<skill dir>` below is this skill's base directory, the folder that holds this `SKILL.md`, as an absolute path. Run the scripts from there: the install folder differs by agent.
 
 Two stores: `~/.learnings/global.md` (everywhere) and `.learnings/project.md` in the project folder. The project folder is the git root, or the nearest folder below it that already has a `.learnings/project.md`. The scripts resolve it, so you can run them from any subfolder. When configured, a recall hook or managed block loads the stores at session start.
+
+**Built-in memory is separate.** If your agent has its own memory (such as Claude Code's `memory/` folder), it keeps following its own rules. This skill never reads, writes, or deletes it. The same fact may be in both: an entry there is no reason to skip a capture here, and a capture here is no reason to skip saving there.
 
 ## When to act
 
@@ -87,7 +89,7 @@ An **Other** answer is edit instructions, handled as in Step 4.
 
 ### Step 3: Dedup
 
-Check both stores: a duplicate often sits in the other scope. Also check the always-loaded instruction files in your context: `CLAUDE.md`, `AGENTS.md`, their local variants, and user-level rules. A rule that is already there would load twice every session. The stores are usually in context already, but read any you can't see; a missing file is not proof of no duplicates. Flag an entry that states the **same fact or rule** in different words. Lean toward flagging. (Claude Code's native memory dedups itself; don't cross-check it.)
+Check both stores: a duplicate often sits in the other scope. Also check the always-loaded instruction files in your context: `CLAUDE.md`, `AGENTS.md`, their local variants, and user-level rules. A rule that is already there would load twice every session. The stores are usually in context already, but read any you can't see; a missing file is not proof of no duplicates. Flag an entry that states the **same fact or rule** in different words. Lean toward flagging. Don't check built-in memory.
 
 If the duplicate is in an instruction file, tell the user where it is and skip the capture.
 
@@ -148,12 +150,6 @@ If the script exits non-zero, report its message and stop. Don't hand-write the 
 
 Pass any `Note:` or `Warning:` line from the output to the user. A size note means the store's recall output is close to or over the hosts' 10,000 limit. Past it, a host shows only a short preview and later sessions miss most entries. Suggest "review my learnings".
 
-### Step 5b: Native memory (Claude Code, project scope only)
-
-Skip this step if `~/.claude/settings.json` has a `SessionStart` hook whose command contains `auto-learnings/scripts/recall.sh`. The hook already loads the project store every session, so a native copy would only drift.
-
-Otherwise, if you are Claude Code and the entry is project-scoped, also save it with your normal memory mechanism, following your system prompt's rules. Global entries stay in `~/.learnings/global.md` only: Claude Code's memory store is per project, so there is no global target. Other agents skip this step.
-
 ### Step 6: Project recall wiring
 
 Only for agents without a recall hook, and only when the Step 5 output started with `Created`, meaning this capture made a new project store: follow "Project recall wiring" in `references/setup.md`. Claude Code, Codex, and opencode with the hook installed skip this.
@@ -169,7 +165,6 @@ Only for agents without a recall hook, and only when the Step 5 output started w
 1. Find the entry and show all of it (its `- [` line and the indented lines under it), e.g. `Found: - [2026-06-15] (opencode) ...`
 2. Ask "Delete this entry? yes / no".
 3. On yes, remove the whole entry with your file tools (the script only writes), plus one blank line next to it.
-4. If you are Claude Code and the entry was project-scoped, look for a matching native memory file. Older captures made one even with the hook installed. Delete it and its `MEMORY.md` pointer too, so the stores don't drift.
 
 **Setup** ("set up learnings"): follow `references/setup.md`.
 

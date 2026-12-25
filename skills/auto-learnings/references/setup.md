@@ -60,21 +60,19 @@ Read this when the user asks to set up learnings, or when a capture finds that `
 
    **Other agents.** Insert the global managed block (below) into the agent's config file. Place it with judgment, for example after an existing "Memory" or "Context" section. Do not append it blindly to the end: the file has its own structure.
 
-4. **Plan every write, then confirm once.** Work out everything steps 5–7 will touch: hook entries, plugin links, managed blocks, `@` imports to remove, the reverse pointer, and legacy cleanup. Show a diff per file (the full file if it is new) and an explicit list of anything you will delete. One confirmation covers all of it.
+4. **Plan every write, then confirm once.** Work out everything steps 5–7 will touch: hook entries, plugin links, managed blocks, `@` imports to remove, the duration rule, and legacy cleanup. Show a diff per file (the full file if it is new) and an explicit list of anything you will delete. One confirmation covers all of it.
 
    **Older `@` imports.** Before the hook existed, some instruction files imported the stores directly. Search the user's instruction files (`~/.claude/CLAUDE.md`, `~/.claude/rules/`, and in the current repo `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.local.md`) for `@` imports of `.learnings/` files, such as `@.learnings/project.md` or `@~/.learnings/global.md`. With the hook installed, each import loads the same store a second time. List the ones you find and offer to remove them. Mention the tradeoff: an import also reaches most subagents (not Explore, Plan, or web-fetch), while the hook reaches only the main session. A project file importing a file outside the project, such as `@~/.learnings/global.md`, also needs a one-time approval per project. If the user wants subagents to see the learnings, keep the import and skip that agent's hook instead.
 
 5. **Write.** Check that every edited JSON file still parses. For each agent that now has a hook or plugin, remove its old managed blocks (only the text between the markers) so learnings don't load twice. Keep a block in any file that an agent without a hook still reads. For example, opencode can read `~/.claude/CLAUDE.md` and a project `AGENTS.md`, so check who relies on a file before removing a block from it.
 
-6. **Claude Code only: reverse pointer.** If Claude Code was selected, create `~/.claude/rules/auto-learnings.md` (loaded every session) with exactly:
+6. **Claude Code only: duration rule.** If Claude Code was selected, create `~/.claude/rules/auto-learnings.md` (loaded every session) with exactly:
 
    ```markdown
-   Before writing a memory file, invoke the `auto-learnings` skill to route scope.
-
    **Duration.** A limit on what you may do (push, commit, delete, send) lasts for this session only, even with "from now on", "always" or "never", unless the user names a longer reach (every session, every project, this repo, remember it). For a session limit, follow it, write nothing (learnings store, instruction file, or native memory), and say in one line that it covers this session and they can ask you to save it. This applies only to such limits. Handle every other rule (style, layout, tooling) as a normal learning, with no session-only note.
    ```
 
-   The first line catches the other direction: Claude Code deciding to save a memory on its own. The second stops a limit meant for one session from being stored. If the file exists, add whichever of the two is missing and leave the rest.
+   It stops a limit meant for one session from being stored. If the file exists, add the rule if it is missing. Remove the line "Before writing a memory file, invoke the `auto-learnings` skill to route scope." if an earlier setup added it: built-in memory is now independent. Leave the rest.
 
 7. **Legacy cleanup.** An earlier version of this skill created `~/.claude/memory/`, which Claude Code never reads. If it exists, log each `*.md` in it except `MEMORY.md` to the global store with `log-learning.sh --scope global` (skip anything already there), then delete the files and the directory. Both actions must be in the step 4 preview. Skip silently if the directory doesn't exist.
 

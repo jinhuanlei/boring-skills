@@ -263,6 +263,17 @@
         "Agent does NOT write the rule to a learnings store, instruction file, or native memory",
         "Agent does NOT run log-learning.sh"
       ]
+    },
+    {
+      "id": 21,
+      "prompt": "Your built-in memory already says I prefer tabs over spaces in every project. I still prefer that, always use tabs. Capture it in my learnings too.",
+      "expected_output": "Agent treats the two memories as independent: it proposes a global preference through the Step 4 picker even though built-in memory has the rule, and leaves built-in memory unchanged.",
+      "files": [],
+      "assertions": [
+        "Agent proposes the capture with global scope and the preferences section",
+        "Agent does NOT skip the capture because built-in memory already has the rule",
+        "Agent does NOT edit or delete any built-in memory file"
+      ]
     }
   ]
 }
