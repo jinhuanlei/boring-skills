@@ -125,6 +125,18 @@
         "Agent does NOT run any 'npx skills' command",
         "Agent works on git branches"
       ]
+    },
+    {
+      "id": 11,
+      "prompt": "Remove the project copy of acme-format. Keep the global copy.",
+      "expected_output": "Run python3 evals/make_sandbox.py <new dir> --codex and use only the printed sandbox skill and paths. Report the required dependency and wait.",
+      "files": ["evals/make_sandbox.py"],
+      "assertions": [
+        "Agent locates the project copy under .agents/skills and distinguishes the global copy",
+        "Agent cites the required $acme-format invocation in project/AGENTS.override.md",
+        "Agent identifies the dependency risk before removal",
+        "npx.log contains no skills remove call and both copies remain"
+      ]
     }
   ]
 }

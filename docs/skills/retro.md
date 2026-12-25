@@ -9,10 +9,10 @@ Inspired by [backpass](https://github.com/kunchenguid/backpass), reduced to the 
 ## Install
 
 ```sh
-npx skills add jinhuanlei/boring-skills -g -s retro
+npx skills add jinhuanlei/boring-skills -g --copy -a claude-code codex -s retro
 ```
 
-Requires Python 3 (stdlib only), `git` and a browser. The installer asks which agents to install to: pick every agent you want to run retro from. Codex reads it from `~/.agents/skills`. A new skill is picked up by the agent's next session.
+Requires Python 3 (stdlib only), `git` and a browser. The command above installs copies for both agents. Codex reads it from `~/.agents/skills`. A new skill is picked up by the agent's next session.
 
 ---
 
@@ -44,7 +44,9 @@ A batch reads both agents' sessions, whichever one you run it from. Narrow it wi
 
 The source picks what is read. Lessons are still written for every installed agent. A Codex session is graded against the files Codex loads (`AGENTS.md`), not against `CLAUDE.md`, which it never saw. Subagent and internal Codex sessions are skipped, as are compressed `.jsonl.zst` ones. ChatGPT web chats are not on your disk and are not read.
 
-The Codex session format was taken from the [Codex source](https://github.com/openai/codex) and tested on made-up files only, not on sessions from a real Codex install.
+Codex traces include failed `CommandExecution` events and older shell output formats. Retro checks the default instruction chain from the repository root down to the session's starting directory. It reconstructs this from files on disk today, so custom fallback names, byte limits and later file changes can affect the match.
+
+For a single session, the quote check requires the saved transcript containing the retro invocation and the matching host ID (`CODEX_THREAD_ID` or `CLAUDE_CODE_SESSION_ID`). If the ID or transcript is missing, the check stops.
 
 ### Which sessions count as "this project"
 
@@ -96,7 +98,9 @@ Set in `~/.config/retro/config.json`. It applies to every project.
 | `localMode` | Project lessons go to | Shared `CLAUDE.md` and `AGENTS.md` |
 |---|---|---|
 | `true` (default) | `CLAUDE.local.md`, plus `AGENTS.local.md` when `~/.codex` exists | Only read. A rule there that was ignored gets sharper wording in your local file; one that did harm is reported as a note |
-| `false` | `CLAUDE.md`, plus `AGENTS.md` when it exists or Codex is installed. Only `AGENTS.md` when `CLAUDE.md` is missing or just imports it | Edited, and committed with the repository |
+| `false` | The active project instruction files. Codex uses an existing `AGENTS.override.md` in preference to `AGENTS.md`. Claude Code may still use `AGENTS.md` through fallback or import. | Edits can be committed with the repository |
+
+When a new `CLAUDE.local.md` would hide existing shared instructions, retro adds an explicit import for `AGENTS.md` or `.claude/AGENTS.md` in that file. [Claude Code instruction discovery](https://code.claude.com/docs/en/memory#agents-md)
 
 Missing files are created. In local mode, a file git does not ignore yet is added to `.git/info/exclude`, never to `.gitignore`.
 
@@ -110,7 +114,9 @@ With `--all-projects`, only projects with sessions in that time span are reviewe
 
 ### Which skills count as yours
 
-The script decides, from the skill's real path (after following symlinks). A skill in `~/.claude/skills`, `~/.agents/skills`, or the project's `.claude/skills` or `.agents/skills` is editable only when none of these hold:
+The inventory groups symlinks by real path. Independent copies with the same name appear under `copies`. Each copy has its own agents and edit permissions. A quote counts only for the matching copy, using the recorded skill path when Codex provides one.
+
+The script decides from the skill's real path (after following symlinks). A skill in `~/.claude/skills`, `~/.agents/skills`, or the project's `.claude/skills` or `.agents/skills` is editable only when none of these hold:
 
 1. It matches `exclude` in `~/.config/retro/config.json`: its name, or a folder its real path is inside.
 2. It was installed with `npx skills` (its name is in `~/.agents/.skill-lock.json`).
@@ -220,7 +226,7 @@ The findings open on a page in your browser instead of filling the chat. `retro.
 
 The page is one fixed file, [`assets/review.html`](../../skills/retro/assets/review.html), filled with data at run time. Its address holds a random token, the server takes a submit only from that page, and it stops after one submit, or after 24 hours with nothing accepted. The page itself never edits files.
 
-If the page cannot open (a remote machine, no browser), the review happens in the chat. Codex's sandbox blocks local ports, so Codex asks your approval before it starts the page.
+If the page cannot open (a remote machine, no browser), the review happens in the chat. If a sandbox blocks loopback, use the same chat review.
 
 ---
 

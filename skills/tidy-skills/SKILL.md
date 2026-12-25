@@ -40,6 +40,10 @@ roots the CLI reports — there is usually more than one (`~/.agents/skills`,
 `~/.claude/skills`, plugin marketplaces). Scan all of them; skills discovered by the agent
 but absent from CLI output are still live and still collide.
 
+Include both `.agents/skills` and `.claude/skills` in the project. Record which
+agent loads each copy. Resolve symlinks before counting duplicates. Independent
+copies can differ, so read both even when their names match.
+
 ### 2. Health findings
 
 Read each skill's `SKILL.md` (not just frontmatter — handoffs live in the body).
@@ -49,7 +53,7 @@ Read each skill's `SKILL.md` (not just frontmatter — handoffs live in the body
 | **Dangling handoff** | Skill instructs "invoke X" / "run /X" / "the next step is X" where X is not installed. Its workflow dead-ends. |
 | **Dangling setup dep** | Skill requires a file or setup skill that isn't present (`docs/agents/issue-tracker.md`, `/setup-foo`). Runs half-broken. |
 | **Orphan** | Nothing references it and its trigger overlaps a more developed sibling — it may never fire. |
-| **Stale instruction ref** | `CLAUDE.md` / `AGENTS.md` / hooks name a skill that is no longer installed. Report it; do not silently edit those files. |
+| **Stale instruction ref** | An instruction file or hook names a missing skill. Use the reference search in Mode B step 2 and report the file and line. |
 | **Broken symlink** | Skill dir is a symlink to a missing target. Identify the owning CLI install before recommending anything. |
 
 ### 3. Duplicate detection
@@ -89,9 +93,17 @@ do not fabricate a command. If the same name exists in both scopes, ask which on
 
 For each target, gather evidence in both directions:
 
-- **Inbound** (who needs the target): grep every installed skill body, `CLAUDE.md`,
-  `AGENTS.md`, `.claude/rules/`, hooks, and settings for the target name and its `/name`
-  form. Check both scopes — a project skill can depend on a global one and vice versa.
+- **Inbound** (who needs the target): search installed skill bodies and references,
+  instructions, hooks and settings for the literal name, `/name` and `$name`.
+  Check both scopes, including hidden and ignored instruction files in nested directories.
+  - Claude Code: check `CLAUDE.md`, `CLAUDE.local.md`, `.claude/rules/`, settings
+    and imports. Include the user profile (`$CLAUDE_CONFIG_DIR`, default `~/.claude`).
+  - Codex: check `AGENTS.override.md`, `AGENTS.md`, any referenced `AGENTS.local.md`,
+    `config.toml`, configured fallback files and `hooks.json` in the user profile
+    (`$CODEX_HOME`, default `~/.codex`) and project. Check each directory separately.
+    A project override shadows its sibling even when empty. A global override needs
+    non-whitespace content. Label shadowed references and check whether Claude Code
+    or another workflow still uses the file.
 - **Outbound** (what the target needs): references from the target to other skills. These
   become orphan candidates only if every dependent is also being removed.
 
@@ -118,7 +130,9 @@ actually cares about.
 Present: targets table (skill / source / scope / class / one-line reason), dependency
 impact (inbound, outbound, cross-scope, capability loss, uncertainties + the files that
 caused them), and the proposed action — exact keep list, exact delete list per scope, exact
-commands. Then ask for approval or amendment.
+commands. A removal without `--agent` can affect both agents. For a request scoped
+to one agent, check CLI support and any shared paths before proposing a command.
+Then ask for approval or amendment.
 
 ### 5. Remove
 
@@ -136,7 +150,7 @@ If one scope fails, stop. Report partial completion; don't attempt destructive r
 
 Re-run the list commands, confirm removed entries are gone from lock files, confirm
 retained dependencies survive, and re-grep for references to what was removed. Report any
-stale reference in `CLAUDE.md` / `AGENTS.md` / hooks as a follow-up — offer to fix them,
+stale reference from the step 2 search as a follow-up. Offer to fix them,
 but only edit after the user says yes to that edit.
 
 ## Error handling

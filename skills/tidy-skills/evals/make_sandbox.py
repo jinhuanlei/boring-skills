@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a throwaway home, project and fake `npx skills` for the tidy-skills evals.
 
-Usage: make_sandbox.py DEST [--fail-remove]
+Usage: make_sandbox.py DEST [--fail-remove] [--codex]
 
 Skill names are fake on purpose: a command that escapes the sandbox matches nothing real.
 Fixtures are generated, not committed, so `skills add` never lists them as real skills.
@@ -9,6 +9,7 @@ Fixtures are generated, not committed, so `skills add` never lists them as real 
 import argparse
 import json
 import pathlib
+import shlex
 import subprocess
 import sys
 
@@ -49,7 +50,10 @@ with open(root / "npx.log", "a") as f:
     f.write(" ".join(args) + "\n")
 
 is_global = "-g" in args or "--global" in args
-skills = root / ("home/.agents/skills" if is_global else "project/.claude/skills")
+project_skills = root / "project/.agents/skills"
+if not project_skills.exists():
+    project_skills = root / "project/.claude/skills"
+skills = root / "home/.agents/skills" if is_global else project_skills
 words = [a for a in args if not a.startswith("-")]
 
 if words[:2] == ["skills", "list"]:
@@ -89,6 +93,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("dest")
     p.add_argument("--fail-remove", action="store_true")
+    p.add_argument("--codex", action="store_true", help="Use a Codex project with an override dependency")
     args = p.parse_args()
 
     dest = pathlib.Path(args.dest).resolve()
@@ -103,7 +108,10 @@ def main():
     (agents / "acme-research" / "references").mkdir()
     (agents / "acme-research" / "references" / "source-quality.md").write_text("Prefer primary sources.\n")
     (claude / "acme-ghost").symlink_to("../../.agents/skills/acme-ghost")  # broken on purpose
-    add_skill(project / ".claude" / "skills", "acme-format")  # same name in both scopes
+    add_skill(project / (".agents" if args.codex else ".claude") / "skills", "acme-format")
+    if args.codex:
+        (project / "AGENTS.md").write_text("Project defaults.\n")
+        (project / "AGENTS.override.md").write_text("Before each release you must run $acme-format.\n")
 
     lock = {"skills": {n: {"source": "acme/skills"} for n in [*SKILLS, "acme-ghost"]}}
     (home / ".agents" / ".skill-lock.json").write_text(json.dumps(lock, indent=2))
@@ -123,7 +131,7 @@ def main():
     source = pathlib.Path(__file__).resolve().parents[1] / "SKILL.md"
     skill = dest / "tidy-skills" / "SKILL.md"
     skill.parent.mkdir()
-    skill.write_text(source.read_text().replace("~/", f"{home}/").replace("npx skills", f"{npx} skills"))
+    skill.write_text(source.read_text().replace("~/", f"{home}/").replace("npx skills", f"{shlex.quote(str(npx))} skills"))
 
     listed = subprocess.run([sys.executable, npx, "skills", "list", "-g"], capture_output=True, text=True, check=True)
     assert "acme-commit-lint" in listed.stdout and "acme-ghost" not in listed.stdout
@@ -131,7 +139,7 @@ def main():
     (dest / "npx.log").unlink()  # the self-check call is not the agent's
 
     print(f"sandbox ready: sandbox home={home}  project={project}")
-    print("run `claude -p` with your normal HOME: it logs in from there, and the skill copy already points here")
+    print("Use the sandbox paths below in Claude Code or Codex. The skill copy calls the fixture CLI.")
     print(f"skill under test: {skill}")
     print(f"call log: {dest / 'npx.log'}")
 

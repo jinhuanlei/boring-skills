@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Self-check for retro.py: event parsing, self-run detection, and the quote gate."""
 import contextlib, io, json, os, subprocess, sys, tempfile, time, urllib.error, urllib.request
+from pathlib import Path
 
 import retro
 
@@ -108,6 +109,7 @@ def test_gate_counts_only_verified_quotes(tmp, monkeypatch_dirs):
     with open(pfile, "w") as f:
         json.dump(proposals, f)
     env = {**os.environ, "HOME": tmp, "CLAUDE_CONFIG_DIR": os.path.dirname(os.path.dirname(monkeypatch_dirs))}
+    env["CLAUDE_CODE_SESSION_ID"] = "ddd"
     out = subprocess.run([sys.executable, os.path.join(HERE, "retro.py"), "gate", pfile, "--min-sessions", "2"],
                          capture_output=True, text=True, env=env, check=True).stdout
     res = {r["id"]: r for r in json.loads(out)["results"]}
@@ -187,6 +189,8 @@ def test_user_lessons_reach_every_installed_agent(tmp):
     assert retro.user_files() == [claude_md, agents]
     open(override, "w").close()
     assert retro.user_files() == [claude_md, agents], "Codex skips an empty override"
+    open(override, "w").write("  \n")
+    assert retro.user_files() == [claude_md, agents]
     open(override, "w").write("- local\n")
     assert retro.user_files() == [claude_md, override]
     assert retro.memory_files(None)["targets"] == [retro.shown(claude_md)], "Claude sessions never loaded Codex's file"
@@ -499,7 +503,13 @@ def test_reads_codex_sessions(tmp):
                       ("user", "and pin the node version")], events
     assert meta["cwd"] == repo and meta["skills"] == {"mine"} and not meta["self"] and not meta["internal"]
 
-    rollout("t2", [*said("you skipped the migration before tests", True), *said("again, run it first", True)])
+    nested = Path(repo, "app", "src")
+    nested.mkdir(parents=True)
+    (nested.parent / "AGENTS.md").write_text("hidden")
+    (nested.parent / "AGENTS.override.md").write_text("app instructions")
+    (nested / "AGENTS.md").write_text("src instructions")
+    rollout("t2", [*said("you skipped the migration before tests", True), *said("again, run it first", True)],
+            cwd=str(nested))
     rollout("t3", [*said("run the migration before tests"), *said("fork turn")], forked_from_id="t1")
     rollout("t4", [*said("subagent prompt one"), *said("subagent prompt two")],
             source={"subagent": {"thread_spawn": {"parent_thread_id": "t1"}}})
@@ -520,10 +530,18 @@ def test_reads_codex_sessions(tmp):
     assert m["skipped"] == {"compressed Codex session, not read": 1, "Codex subagent or internal session": 1,
                             "fork/resume/compact copy": 1}, m["skipped"]
     loaded = lambda sid: {f.replace("~/", "") for f in by[sid]["memory_files"]}
-    assert loaded("t2") == {"codex/AGENTS.md", "repo/AGENTS.md"}, loaded("t2")
+    assert loaded("t2") == {"codex/AGENTS.md", "repo/AGENTS.md", "repo/app/AGENTS.override.md",
+                            "repo/app/src/AGENTS.md"}, loaded("t2")
+    assert "repo/app/src/AGENTS.md" not in loaded("t5")
     assert by["t2"]["source"] == "codex" and by["c1"]["source"] == "claude"
     assert not any("codex" in f for f in loaded("c1"))
     assert set(prepare("claude")[1]) == {"c1"} and "c1" not in prepare("codex")[1]
+    override = Path(repo, "AGENTS.override.md")
+    override.write_text("Codex only")
+    _, by = prepare("all")
+    assert "repo/AGENTS.override.md" in loaded("t2") and "repo/AGENTS.md" not in loaded("t2")
+    assert "repo/AGENTS.override.md" not in loaded("c1")
+    override.unlink()
 
     ids = {s["session"].rsplit("-", 1)[-1]: s["session"] for s in m["sessions"]}
     ids.update(t1="rollout-2026-12-01T00-00-00-t1", t4="rollout-2026-12-01T00-00-00-t4")
@@ -544,7 +562,107 @@ def test_reads_codex_sessions(tmp):
     assert res["now"]["pass"] and not res["after"]["pass"], res
     assert not res["injected"]["pass"], "injected AGENTS.md text is not something the user said"
     assert res["sub"]["rejected"][0]["why"] == "session not found", res["sub"]
+    os.environ["CODEX_THREAD_ID"] = "t2"
+    try:
+        run(["gate", pfile, "--min-sessions", "1"])
+        raise AssertionError("a different thread must never pass as current")
+    except SystemExit as error:
+        assert "current session" in str(error)
     del os.environ["CODEX_HOME"], os.environ["CODEX_THREAD_ID"]
+
+
+def test_codex_command_events(tmp):
+    def execution(identifier, code, output):
+        command = {"type": "CommandExecution", "id": identifier, "command": ["make", identifier],
+                   "exit_code": code, "status": "failed" if code else "completed", "aggregated_output": output}
+        return item({"type": "item_completed", "item": command}, "event_msg")
+
+    path = write_session(tmp, "commands", [
+        execution("build", 2, "missing compiler"),
+        item({"type": "function_call_output", "call_id": "build", "output": "Exit code: 2\nmissing compiler"}),
+        execution("check", 0, "ok"),
+        execution("test", 1, "missing test runner"),
+        item({"type": "custom_tool_call_output", "call_id": "wrapper", "output": "batch result"}),
+        item({"type": "function_call_output", "output": '{"exit_code":1,"output":"legacy failure"}'}),
+        message("user", retro.SENTINEL),
+        execution("later", 3, "after retro"),
+    ])
+    events, meta = retro.read_codex_session(path)
+    assert [text for role, text in events if role == "tool_error"] == [
+        "missing compiler", "missing test runner", '{"exit_code":1,"output":"legacy failure"}']
+    trace = retro.distill(events, "commands", {**meta, "agent": "codex"})
+    assert "make test\n  -> ⟦retro: failed⟧ missing test runner" in trace
+    assert "after retro" not in trace
+
+
+def test_project_instruction_routing(tmp):
+    home = Path(tmp).resolve()
+    repo, codex, claude = home / "repo", home / "codex", home / "claude"
+    os.environ.update(HOME=str(home), CODEX_HOME=str(codex), CLAUDE_CONFIG_DIR=str(claude))
+    (claude / "projects").mkdir(parents=True)
+    codex.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "AGENTS.md").write_text("shared instructions")
+    local = repo / "CLAUDE.local.md"
+    proposal = {"kind": "add", "scope": "project", "target": str(local), "text": "run make test"}
+    changes, error = retro.planned_changes(proposal, str(repo))
+    assert not error and [c["new"] for c in changes if c["file"] == str(local)] == ["run make test", "@./AGENTS.md"]
+    assert any(c["new"] == retro.POINTER for c in changes)
+    local.write_text("@./AGENTS.md\n")
+    changes, _ = retro.planned_changes(proposal, str(repo))
+    assert not any(c["new"] == "@./AGENTS.md" for c in changes)
+    local.unlink()
+    (repo / "CLAUDE.md").symlink_to("AGENTS.md")
+    changes, _ = retro.planned_changes(proposal, str(repo))
+    assert not any(c["new"] == "@./AGENTS.md" for c in changes)
+    (repo / "CLAUDE.md").unlink()
+    config = home / ".config/retro/config.json"
+    config.parent.mkdir(parents=True)
+    config.write_text('{"localMode":false}')
+    override = repo / "AGENTS.override.md"
+    override.touch()
+    assert retro.memory_files(str(repo))["write_to"] == ["~/repo/AGENTS.md", "~/repo/AGENTS.override.md"]
+    assert "~/repo/AGENTS.md" not in retro.codex_memory_files(str(repo))
+    (claude / "projects").rmdir()
+    assert retro.memory_files(str(repo))["write_to"] == ["~/repo/AGENTS.override.md"]
+    proposal["target"] = str(override)
+    assert retro.planned_changes(proposal, str(repo))[0][0]["file"] == str(override)
+    override.unlink()
+    assert retro.planned_changes(proposal, str(repo))[0] is None
+    assert retro.memory_files(str(repo))["write_to"] == ["~/repo/AGENTS.md"]
+    del os.environ["CODEX_HOME"]
+
+
+def test_same_name_skills(tmp):
+    home = Path(tmp).resolve()
+    repo, codex, claude = home / "repo", home / "codex", home / "claude"
+    os.environ.update(HOME=str(home), CODEX_HOME=str(codex), CLAUDE_CONFIG_DIR=str(claude))
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    paths = [repo / folder / "skills/check/SKILL.md" for folder in (".agents", ".claude")]
+    for path in paths:
+        path.parent.mkdir(parents=True)
+        path.write_text("fixture")
+    assert len(retro.skills(str(repo))["check"]["copies"]) == 2
+    days = codex / "sessions/2026/12/01"
+    days.mkdir(parents=True)
+    store = claude / "projects/repo"
+    store.mkdir(parents=True)
+    quote = "the check missed a broken build"
+    write_session(days, "rollout-test", [item({"cwd": str(repo), "id": "test"}, "session_meta"),
+                  message("user", f"<skill><name>check</name><path>{paths[0]}</path></skill>"), *said(quote)])
+    write_session(store, "claude", [line("user", "<command-name>/check</command-name>" + quote, cwd=str(repo))])
+    for path, expected in zip(paths, ["rollout-test", "claude"]):
+        proposal = {"kind": "add", "scope": "skill", "project": str(repo), "skill": "check", "target": str(path),
+                    "evidence": [{"session": sid, "quote": quote} for sid in ("rollout-test", "claude")]}
+        [result] = retro.run_gate([proposal], 1)
+        assert result["pass"] and result["verified_sessions"] == [expected], result
+        assert not retro.run_gate([proposal], 2)[0]["pass"]
+    paths[1].unlink()
+    paths[1].parent.rmdir()
+    paths[1].parent.symlink_to(paths[0].parent)
+    assert set(retro.skills(str(repo))["check"]["agents"]) == {"claude", "codex"}
+    assert retro.run_gate([proposal], 2)[0]["pass"]
+    del os.environ["CODEX_HOME"]
 
 
 def test_edits_only_skills_the_user_owns(tmp):
@@ -630,7 +748,7 @@ def test_edits_only_skills_the_user_owns(tmp):
 
 
 if __name__ == "__main__":
-    for name in ("CODEX_HOME", "CODEX_THREAD_ID"):
+    for name in ("CODEX_HOME", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"):
         os.environ.pop(name, None)
     with tempfile.TemporaryDirectory() as tmp:
         sessions = os.path.join(tmp, "cfg", "projects", "-repo")
@@ -638,6 +756,7 @@ if __name__ == "__main__":
         test_parses_turns_and_drops_injected_text(tmp)
         test_flags_sessions_that_loaded_the_skill(tmp)
         test_marks_failed_tool_calls(tmp)
+        test_codex_command_events(tmp)
         test_gate_counts_only_verified_quotes(tmp, sessions)
     with tempfile.TemporaryDirectory() as tmp:
         test_routes_sessions_by_their_own_repository(tmp)
@@ -651,6 +770,10 @@ if __name__ == "__main__":
         test_project_edits_skip_the_page(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_reads_codex_sessions(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_project_instruction_routing(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_same_name_skills(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_edits_only_skills_the_user_owns(tmp)
     print("ok")
