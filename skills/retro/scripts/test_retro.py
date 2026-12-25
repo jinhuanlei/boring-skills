@@ -142,10 +142,6 @@ def test_routes_sessions_by_their_own_repository(tmp):
     write_session(store, "note", talk(plain, "a plain folder inside the parent"))  # inside work's repo: work's
     os.environ.update(HOME=tmp, CLAUDE_CONFIG_DIR=os.path.dirname(os.path.dirname(store)))
     retro.TMP_PREFIXES = ()
-    learned = os.path.join(nested, ".learnings", "project.md")
-    for f in (os.path.join(tmp, ".learnings", "global.md"), learned):
-        os.makedirs(os.path.dirname(f), exist_ok=True)
-        open(f, "w").write("# Learnings\n")
 
     m = run(["prepare", "--root", parent, "--out", os.path.join(tmp, "o1")])
     assert sorted(s["session"] for s in m["sessions"]) == ["note", "top"], m["sessions"]
@@ -155,9 +151,6 @@ def test_routes_sessions_by_their_own_repository(tmp):
     by = {s["session"]: s for s in m["sessions"]}
     assert retro.git_root(os.path.expanduser(by["api"]["project"])) == nested
     assert retro.git_root(os.path.expanduser(by["top"]["project"])) == parent
-    stores = lambda sid: [f.split("/.learnings/")[1] for f in by[sid]["memory_files"] if "/.learnings/" in f]
-    assert stores("api") == ["global.md", "project.md"] and stores("top") == ["global.md"], by
-    assert not any(".learnings" in f for f in m["user"]["targets"] + m["projects"][by["api"]["project"]]["targets"])
     [local] = m["projects"][by["api"]["project"]]["write_to"]
     assert local.endswith("work/api/CLAUDE.local.md"), local
     open(os.path.join(nested, "CLAUDE.local.md"), "w").write("# mine\n")
@@ -168,7 +161,7 @@ def test_routes_sessions_by_their_own_repository(tmp):
              {"session": "api", "quote": "the api repo pins node twenty"},
              {"session": "top", "quote": "the parent repo needs make build first"}]}
     with open(pfile, "w") as f:
-        json.dump({"proposals": [x, {**x, "id": "store", "target": learned}]}, f)
+        json.dump({"proposals": [x, {**x, "id": "other", "target": os.path.join(nested, "README.md")}]}, f)
     r, held = run(["gate", pfile, "--min-sessions", "1"])["results"]
     assert r["pass"] and [x["why"] for x in r["rejected"]] == ["session belongs to another project"], r
     assert not held["pass"] and held["reason"] == "target is not a project memory file", held
@@ -225,6 +218,9 @@ def test_user_lessons_reach_every_installed_agent(tmp):
     assert names("targets") == [], "Claude sessions never loaded AGENTS.local.md"
     os.symlink(agents_local, claude_local)
     assert names("write_to") == ["AGENTS.local.md"] and names("targets") == ["CLAUDE.local.md", "AGENTS.local.md"]
+    os.remove(claude_local)
+    open(claude_local, "w").write("@AGENTS.md\n@AGENTS.local.md\n")  # what the remember skill leaves
+    assert names("write_to") == ["AGENTS.local.md"], "Claude already gets it through the import"
     del os.environ["CODEX_HOME"]
 
     # localMode off: the shared files take the lessons, and none of them is hidden from git.
@@ -346,38 +342,6 @@ def test_review_page_collects_only_the_users_choices(tmp):
     assert [c["new"] for c in result["changes"]["p1"]] == ["- run tests with `make test`"]
     assert open(claude_md).read() == "- run tests with make\n", "the page never edits files"
 
-    # Saved learnings: every choice carries its exact edits, checked again at submit.
-    store = os.path.join(tmp, "global.md")
-    open(store, "w").write("## Preferences\n- [2026-01-01] (claude-code) use pnpm\n- [2026-01-02] (claude-code) use rg\n")
-    pnpm, rg = "- [2026-01-01] (claude-code) use pnpm", "- [2026-01-02] (claude-code) use rg"
-    def entry(eid, line, **edits):
-        return {"id": eid, "heading": "Saved for every project", "file": store, "text": line, "why": "checked",
-                "edits": {"keep": [], **edits}, "default": "keep", "suggest": "keep"}
-    reword = [{"file": store, "old": pnpm, "new": "- [2026-01-01] (claude-code) use pnpm, never npm"}]
-    promote = [{"file": store, "old": rg + "\n", "new": ""}, {"file": claude_md, "old": "", "new": "- use rg"}]
-    entries = os.path.join(tmp, "learnings.json")
-    json.dump({"entries": [entry("L1", pnpm, rewrite=reword), entry("L2", rg, promote=promote)]}, open(entries, "w"))
-    proc, url = start_review(entries, env)
-    shown_entry = json.loads(call(url + "data")[1])["items"][0]
-    assert shown_entry["file"] == "~/global.md" and shown_entry["choices"] == ["keep", "rewrite", "discuss"]
-    assert shown_entry["edits"]["rewrite"][0]["old"] == pnpm, "the page shows the exact text it replaces"
-    saved = open(store).read()
-    open(store, "w").write(saved.replace("use pnpm", "use yarn"))  # changed while the page was open
-    sent = {"choices": {"L1": "rewrite", "L2": "promote"}}
-    assert call(url + "submit", sent, Origin=url.rsplit("/", 2)[0])[0] == 200
-    result = json.loads(proc.communicate(timeout=10)[0])
-    assert result["choices"] == sent["choices"] and list(result["changes"]) == ["L2"], result
-    assert [c["file"] for c in result["changes"]["L2"]] == ["~/global.md", "~/claude/CLAUDE.md"]
-    assert result["held"] == [{"id": "L1", "reason": "~/global.md no longer has the text it would change"}], result
-
-    for bad, why in ((entry("L1", pnpm, delete=[]), "makes no edit"),
-                     (entry("L1", pnpm, delete=[{"file": store, "old": "- not saved", "new": ""}]), "does not have"),
-                     ({**entry("L1", pnpm), "suggest": "rewrite"}, "needs `file`")):
-        json.dump({"entries": [bad]}, open(entries, "w"))
-        refused = subprocess.run([sys.executable, os.path.join(HERE, "retro.py"), "review", entries, "--no-open"],
-                                 env=env, capture_output=True, text=True, timeout=30)
-        assert refused.returncode != 0 and why in refused.stderr, refused.stderr
-
     mute = os.path.join(tmp, "mute.json")
     json.dump({"proposals": [{**p, "id": "p1", "why": " "}]}, open(mute, "w"))
     refused = subprocess.run([sys.executable, os.path.join(HERE, "retro.py"), "review", mute, "--no-open"],
@@ -416,35 +380,30 @@ def test_review_page_collects_only_the_users_choices(tmp):
 def test_project_edits_skip_the_page(tmp):
     tmp = os.path.realpath(tmp)
     repo, cfg = os.path.join(tmp, "repo"), os.path.join(tmp, "claude")
-    os.makedirs(os.path.join(repo, ".learnings"))
-    os.makedirs(os.path.join(cfg, "projects"))
-    store = os.path.join(repo, ".learnings", "project.md")
-    glob_store = os.path.join(tmp, ".learnings", "global.md")
-    line_ = "- [2026-01-01] (claude-code) use pnpm"
-    open(store, "w").write(line_ + "\n")
+    sessions = os.path.join(cfg, "projects", "-x")
+    os.makedirs(sessions)
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    write_session(sessions, "a", [line("user", "use pnpm here", cwd=repo)])
     env = {**os.environ, "HOME": tmp, "CLAUDE_CONFIG_DIR": cfg, "CODEX_HOME": os.path.join(tmp, "no-codex")}
-    delete = [{"file": store, "old": line_ + "\n", "new": ""}]
-    def entry(eid, suggest, **edits):
-        return {"id": eid, "file": store, "text": line_, "why": "checked", "edits": {"keep": [], **edits},
-                "default": "keep", "suggest": suggest}
-    path = os.path.join(tmp, "learnings.json")
-    json.dump({"entries": [entry("L1", "delete", delete=delete), entry("L2", "keep")]}, open(path, "w"))
-    args = [sys.executable, os.path.join(HERE, "retro.py"), "review", path, "--no-open", "--timeout", "1"]
-    done = subprocess.run(args, env=env, capture_output=True, text=True, timeout=30)
+    p = {"id": "p1", "kind": "add", "scope": "project", "project": repo, "target": os.path.join(repo, "CLAUDE.local.md"),
+         "text": "- use pnpm", "why": "npm was used.", "evidence": [{"session": "a", "quote": "use pnpm here"}]}
+    path = os.path.join(tmp, "proposals.json")
+    args = [sys.executable, os.path.join(HERE, "retro.py"), "review", path, "--min-sessions", "1", "--no-open", "--timeout", "1"]
+    def review(proposal):
+        json.dump({"proposals": [proposal]}, open(path, "w"))
+        return subprocess.run(args, env=env, capture_output=True, text=True, timeout=30)
+    done = review(p)
     assert done.returncode == 0 and "review: http" not in done.stderr, done.stderr
     result = json.loads(done.stdout)
-    assert result["auto"] == ["L1", "L2"] and list(result["changes"]) == ["L1"], result
+    assert result["auto"] == ["p1"] and list(result["changes"]) == ["p1"], result
 
-    # A move to the global store is the user's call.
-    move = delete + [{"file": glob_store, "old": "", "new": line_}]
-    json.dump({"entries": [entry("L1", "move", move=move)]}, open(path, "w"))
-    asked = subprocess.run(args, env=env, capture_output=True, text=True, timeout=30)
+    # A user-level file is the user's call.
+    asked = review({**p, "scope": "user", "target": os.path.join(cfg, "CLAUDE.md")})
     assert asked.returncode != 0 and "nothing is accepted" in asked.stderr, asked.stderr
 
     os.makedirs(os.path.join(tmp, ".config", "retro"))
     open(os.path.join(tmp, ".config", "retro", "config.json"), "w").write('{"autoApplyProjectEdits": false}')
-    json.dump({"entries": [entry("L1", "delete", delete=delete)]}, open(path, "w"))
-    off = subprocess.run(args, env=env, capture_output=True, text=True, timeout=30)
+    off = review(p)
     assert off.returncode != 0 and "nothing is accepted" in off.stderr, off.stderr
 
 

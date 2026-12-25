@@ -21,8 +21,8 @@ Requires Python 3 (stdlib only), `git` and a browser. The installer asks which a
 | Command | Reads | Writes |
 |---|---|---|
 | `/retro` | This conversation, up to where you typed `/retro` | The current project's [instruction files](#where-each-lesson-is-written), your global instruction files |
-| `/retro batch [7d]` | This repository's sessions from the last 7 days | Same as above, then a [review of your learnings](#learnings-review) |
-| `/retro batch [7d] --all-projects` | Sessions from every project on this machine, last 7 days | Your global instruction files and each project's own, then the same review |
+| `/retro batch [7d]` | This repository's sessions from the last 7 days | Same as above |
+| `/retro batch [7d] --all-projects` | Sessions from every project on this machine, last 7 days | Your global instruction files and each project's own |
 
 In Codex, type `$retro` and `$retro batch`. Codex cannot start retro on its own (`agents/openai.yaml`), only you can.
 
@@ -56,7 +56,7 @@ Running from a parent folder that holds many repositories (such as `~/code`)? Us
 
 Each finding is about **you** (how you want any agent to work), **the project** (this codebase's conventions, commands, traps), or **a skill** the session used (its instructions were wrong or missed a case).
 
-- **You** go to the global instruction file of every agent you have installed: Claude Code's `~/.claude/CLAUDE.md`, and Codex's `~/.codex/AGENTS.md` when `~/.codex` (or `$CODEX_HOME`) exists. Codex reads `AGENTS.override.md` instead when that file has content, so the lesson goes there. If `CLAUDE.md` only imports the Codex file, or is the same file through a symlink, it is written once.
+- **You** go to the global instruction file of every agent you have installed: Claude Code's `~/.claude/CLAUDE.md`, and Codex's `~/.codex/AGENTS.md` when `~/.codex` (or `$CODEX_HOME`) exists. Codex reads `AGENTS.override.md` instead when that file has content, so the lesson goes there. If `CLAUDE.md` imports the Codex file, or is the same file through a symlink, it is written once.
 - **Without Claude Code** (no `~/.claude/projects` folder), no `CLAUDE` file is written: your lessons go to `AGENTS.md` and project lessons to `AGENTS.local.md`, or `AGENTS.md` with `localMode` off. The same files are the fallback when neither agent is found.
 - **Project** goes where [`localMode`](#local-mode) says: by default to your own uncommitted files in the project. Name a different file during review to override.
 - Codex does not load `AGENTS.local.md` by itself. The first time one is written, the review also proposes one line for your global Codex file telling it to read that file. Codex follows it as an instruction, so loading is not guaranteed the way it is for `AGENTS.md`.
@@ -78,8 +78,8 @@ Set it in `~/.config/retro/config.json`. It applies to every project.
 | `true` (default) | Applied with the suggested choice, without asking. The session shows you the diff afterwards | Asked on the review page |
 | `false` | Asked on the review page | Asked on the review page |
 
-- **Project edits** are project lessons, edits to a project's own skills, and `.learnings/project.md` entries. This includes deleting a stale entry.
-- **User-level edits** are anything that touches a file your agents load everywhere, such as your global instruction files or `~/.learnings/global.md`. Moving a project entry to the global store is one, so it is asked.
+- **Project edits** are project lessons and edits to a project's own skills.
+- **User-level edits** are anything that touches a file your agents load everywhere, such as your global instruction files.
 - A proposal still has to pass the quote check before it is applied.
 - With [`localMode`](#local-mode) off, automatic project edits go to the committed `CLAUDE.md` and `AGENTS.md`.
 - When the review page times out, nothing is applied, automatic edits included.
@@ -96,17 +96,11 @@ Set in `~/.config/retro/config.json`. It applies to every project.
 | `localMode` | Project lessons go to | Shared `CLAUDE.md` and `AGENTS.md` |
 |---|---|---|
 | `true` (default) | `CLAUDE.local.md`, plus `AGENTS.local.md` when `~/.codex` exists | Only read. A rule there that was ignored gets sharper wording in your local file; one that did harm is reported as a note |
-| `false` | `CLAUDE.md`, plus `AGENTS.md` when it exists or Codex is installed. Only `AGENTS.md` when `CLAUDE.md` is missing or just imports it | Edited, and committed with the repository |
+| `false` | `CLAUDE.md`, plus `AGENTS.md` when it exists or Codex is installed. Only `AGENTS.md` when `CLAUDE.md` is missing or imports it | Edited, and committed with the repository |
 
 Missing files are created. In local mode, a file git does not ignore yet is added to `.git/info/exclude`, never to `.gitignore`.
 
-Everything else that loads into a session is read as **context** and never edited by a proposal: the project's `CLAUDE.md` and `AGENTS.md` (in local mode), `~/.claude/rules/*.md`, the project's `.claude/rules/*.md`, Claude Code's auto memory (`MEMORY.md`), plugins, and the [auto-learnings](auto-learnings.md) stores (`~/.learnings/global.md` and `.learnings/project.md`). A lesson already stated there is dropped.
-
-### Learnings review
-
-A batch ends by checking every entry in your learnings stores; those on the page come one at a time, if you use auto-learnings. Each comes with what the check found and a suggestion, and you choose: keep, reword, move between global and project, move into your instruction files (your global ones for a global entry, the project's files for a project entry), move to its own file read only when needed, or delete. Every choice shows the exact edit it makes, file by file, before you pick it. An entry you do not decide stays as it is. You approved these entries when they were saved, so they need no session quotes.
-
-With `--all-projects`, only projects with sessions in that time span are reviewed. Only the store at a repository's root is read; one in a subfolder is missed.
+Everything else that loads into a session is read as **context** and never edited by a proposal: the project's `CLAUDE.md` and `AGENTS.md` (in local mode), `~/.claude/rules/*.md`, the project's `.claude/rules/*.md`, Claude Code's auto memory (`MEMORY.md`), and plugins. A lesson already stated there is dropped.
 
 ### Which skills count as yours
 
@@ -187,8 +181,6 @@ sessions on disk (~/.claude/projects, ~/.codex/sessions)
     ▼  retro.py review         shows them on a local page; you accept or reject, then submit
     │
     ▼  memory files edited
-    │
-    ▼  learnings review        batch only: you decide what happens to each saved entry
 ```
 
 The model judges; the script counts. The gate refuses an edit when:
@@ -216,7 +208,6 @@ The findings open on a page in your browser instead of filling the chat. `retro.
 - Every card also offers "Talk it over in chat first", for when you are not sure a lesson is a pattern or a one-off. Picking it opens a box for a question or an instruction ("is this a one-off?", "add it, but only for evals"). Nothing is written for that card; after you finish, the session starts from your note in chat and writes only what you ask for.
 - Each choice says what it does and to which files ("Adds it to ~/.claude/CLAUDE.md"). Picking one shows its edit. The suggestion starts selected, so a step you skip takes it. Keys: ← → move between steps, 1-9 choose, Enter goes to the next step or finishes (Cmd/Ctrl+Enter from the note box).
 - The last step lists every change grouped by file, the rest under "No change", and the proposals the gate held, with the reason. Its button says what will happen ("Apply 1 change and finish" or "Finish, change nothing"). Your session then wakes up, applies only what you accepted, and reports what it wrote. The files are read again when you submit, so a rule that another review wrote meanwhile is not written twice; it is reported as skipped.
-- The [learnings review](#learnings-review) uses the same page, with each saved entry you are asked about as a step.
 
 The page is one fixed file, [`assets/review.html`](../../skills/retro/assets/review.html), filled with data at run time. Its address holds a random token, the server takes a submit only from that page, and it stops after one submit, or after 24 hours with nothing accepted. The page itself never edits files.
 

@@ -39,7 +39,8 @@ REVIEW_PAGE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 # Codex loads AGENTS.local.md only when its global file says to.
 DISCUSS = "discuss"  # every item offers it: nothing is written, and the session asks in chat
 NOTE_CHARS = 4000  # a note typed on the page for an item picked as `discuss`
-POINTER = "If the repository root has AGENTS.local.md, read it before working."
+POINTER = ("- Before working in a git repository, read `AGENTS.local.md` in its root and in the main checkout's root "
+           "(the first path in `git worktree list`), if they exist and are not already loaded.")
 
 
 def project_dirs():
@@ -498,15 +499,13 @@ def cmd_prepare(args):
     print()
 
 
-def only_import(path):
-    """The file `path` imports when that one `@` line is all it says, else None."""
+def imports(path):
+    """The files `path` imports with an `@` line of their own."""
     if not os.path.isfile(path):
-        return None
+        return []
     with open(path, encoding="utf-8", errors="replace") as f:
-        lines = [x.strip() for x in f if x.strip() and not x.strip().startswith(("#", "<!--"))]
-    if len(lines) != 1 or not lines[0].startswith("@"):
-        return None
-    return os.path.realpath(os.path.join(os.path.dirname(path), os.path.expanduser(lines[0][1:])))
+        return [os.path.realpath(os.path.join(os.path.dirname(path), os.path.expanduser(x.strip()[1:])))
+                for x in f if x.startswith("@")]
 
 
 def codex_dir():
@@ -519,8 +518,8 @@ def codex_home():
 
 
 def once(claude, codex):
-    """Both files, or only Codex's when Claude's already hands it over (symlink or bare `@` import)."""
-    shared = os.path.realpath(codex) in (os.path.realpath(claude), only_import(claude))
+    """Both files, or only Codex's when Claude's already hands it over (symlink or `@` import)."""
+    shared = os.path.realpath(codex) in (os.path.realpath(claude), *imports(claude))
     return [codex] if shared else [claude, codex]
 
 
@@ -540,7 +539,6 @@ def codex_memory_files(root):
         with open(files[0], encoding="utf-8", errors="replace") as f:
             if "AGENTS.local.md" in f.read():  # loaded only when the global file says so
                 files.append(os.path.join(root, "AGENTS.local.md"))
-    files += [os.path.expanduser("~/.learnings/global.md"), os.path.join(root, ".learnings", "project.md")]
     return [shown(p) for p in files if os.path.isfile(p)]
 
 
@@ -579,7 +577,6 @@ def memory_files(root, user=True):
             targets += [claude_md] if claude_md in write else [claude_md, *write]
         out["user_write_to"] = [shown(p) for p in write]
         context += sorted(glob.glob(os.path.join(claude_dir, "rules", "*.md")))
-        context.append(os.path.expanduser("~/.learnings/global.md"))  # auto-learnings store
     if root:
         # localMode (default) keeps project lessons in the user's own uncommitted files and
         # only reads the shared ones. Codex does not load AGENTS.local.md by itself: SKILL.md
@@ -606,9 +603,6 @@ def memory_files(root, user=True):
         context += sorted(glob.glob(os.path.join(root, ".claude", "rules", "*.md")))
         # Claude Code's per-project auto memory: its index loads into every session here.
         context.append(os.path.join(claude_dir, "projects", re.sub(r"[^A-Za-z0-9]", "-", root), "memory", "MEMORY.md"))
-        # shortcut: only the root's auto-learnings store, so one in a subfolder is missed;
-        # port project_dir from auto-learnings/scripts/lib.sh if that comes up.
-        context.append(os.path.join(root, ".learnings", "project.md"))
         out.update(local_mode=local_mode, write_to=[shown(p) for p in write],
                    not_ignored=[shown(p) for p in write if local_mode and not ignored(p)])
     return {"targets": [shown(p) for p in targets if os.path.isfile(p)],
@@ -772,49 +766,8 @@ def described(change, p, project):
     return {**change, "file": shown(path), "flags": flags}
 
 
-def still_to_do(edits):
-    """(the edits still to make in the files as they are now, None), or (None, why) when one
-    no longer fits."""
-    todo = []
-    for c in edits:
-        path = os.path.expanduser(c["file"])
-        old, new, text = c["old"], c["new"], read_text(path)
-        if old not in text:
-            return None, f"{shown(path)} no longer has the text it would change"
-        if new and new in (text if old in new else text.replace(old, "")):
-            if old and old not in new:  # the new wording is there already: only the old one goes
-                todo.append({**c, "new": ""})
-            continue
-        todo.append(c)
-    return (todo, None) if todo else (None, "every file already says it")
-
-
-def entry_item(e):
-    """A saved learning as the page shows it. Every choice comes with its edits prepared, so the
-    page shows exactly what would be written."""
-    eid, edits = e.get("id"), e.get("edits")
-    if not (isinstance(e.get("file"), str) and isinstance(edits, dict) and edits.get(e.get("default")) == []
-            and e.get("suggest", e.get("default")) in edits):
-        raise SystemExit(f"review: entry {eid!r} needs `file`, and `edits` holding its `default` (no edits) "
-                         "and its `suggest`")
-    for choice, todo in edits.items():
-        if choice != e["default"] and not todo:
-            raise SystemExit(f"review: entry {eid!r}: `{choice}` makes no edit")
-        for c in todo:
-            if not (isinstance(c, dict) and all(isinstance(c.get(k), str) for k in ("file", "old", "new"))
-                    and (c["old"] or c["new"])):
-                raise SystemExit(f"review: entry {eid!r}: each `{choice}` edit needs `file`, `old` and `new`")
-            if c["old"] not in read_text(os.path.expanduser(c["file"])):
-                raise SystemExit(f"review: entry {eid!r}: `{choice}` changes text that {c['file']} does not have")
-    return {**{k: e.get(k) for k in ("id", "heading", "why", "badges", "warnings", "text", "default", "suggest")},
-            "file": shown(os.path.expanduser(e["file"])), "choices": list(dict.fromkeys([*edits, DISCUSS])),
-            "edits": {**{choice: [described({**c, "file": os.path.expanduser(c["file"])}, {}, None) for c in todo]
-                         for choice, todo in edits.items()}, DISCUSS: []}}
-
-
 def review_items(data, min_sessions):
-    """(items the user decides on, proposals held back with the reason). `proposals` go through
-    the gate; `entries` are saved learnings the user approved before, with their edits prepared.
+    """(items the user decides on, proposals held back with the reason).
     Every item carries `edits`: per choice, the exact changes it makes."""
     proposals, items, held = data.get("proposals") or [], [], []
     silent = [p.get("id") for p in proposals if not str(p.get("why") or "").strip()]
@@ -837,7 +790,6 @@ def review_items(data, min_sessions):
             "warnings": [warning] if warning else [],
             "edits": {"accept": [described(c, p, project) for c in changes], "reject": [], DISCUSS: []},
             "quotes": r["quotes"], "choices": ["accept", "reject", DISCUSS], "default": "reject", "suggest": "accept"})
-    items += [entry_item(e) for e in data.get("entries") or []]
     ids = [i["id"] for i in items + held]
     if not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
         raise SystemExit(f"review: every item needs its own `id`, got {ids}")
@@ -847,18 +799,11 @@ def review_items(data, min_sessions):
 def project_only(item, proposal):
     """True when the item and every suggested edit stay inside one project, so `autoApplyProjectEdits`
     may decide it. A file the user's agents load everywhere is never a project file."""
-    if proposal:
-        root = proposal.get("project") and git_root(os.path.expanduser(proposal["project"]))
-        if proposal.get("scope") not in ("project", "skill") or not root:
-            return False
-        paths = []
-    else:
-        store = os.path.realpath(os.path.expanduser(item["file"]))
-        if not store.endswith(os.sep + os.path.join(".learnings", "project.md")):
-            return False
-        root, paths = os.path.dirname(os.path.dirname(store)), [store]
-    paths += [os.path.expanduser(c["file"]) for c in item["edits"][item["suggest"] or item["default"]]]
-    homes = [os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude", codex_dir(), "~/.agents", "~/.learnings"]
+    root = proposal.get("project") and git_root(os.path.expanduser(proposal["project"]))
+    if proposal.get("scope") not in ("project", "skill") or not root:
+        return False
+    paths = [os.path.expanduser(c["file"]) for c in item["edits"][item["suggest"]]]
+    homes = [os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude", codex_dir(), "~/.agents"]
     everywhere = {os.path.realpath(f) for f in user_files()}
     return all(inside(p, root) and os.path.realpath(p) not in everywhere
                and not any(inside(p, os.path.expanduser(h)) for h in homes) for p in paths)
@@ -952,9 +897,8 @@ def cmd_review(args):
             os.remove(stale)
     items, held = review_items(data, args.min_sessions)
     proposals = {p.get("id"): p for p in data.get("proposals") or []}
-    entries = {e.get("id"): e for e in data.get("entries") or []}
-    auto = {i["id"]: i["suggest"] or i["default"] for i in items
-            if read_config().get("autoApplyProjectEdits", True) and project_only(i, proposals.get(i["id"]))}
+    auto = {i["id"]: i["suggest"] for i in items
+            if read_config().get("autoApplyProjectEdits", True) and project_only(i, proposals[i["id"]])}
     asked = [i for i in items if i["id"] not in auto]
     page = {"title": data.get("title") or "retro", "items": asked, "held": held}
     choices, notes = serve_review(page, stem, args.timeout, not args.no_open) if asked else ({}, {})
@@ -969,9 +913,8 @@ def cmd_review(args):
             continue
         # The page may have waited for hours, and another retro may have written meanwhile:
         # plan again from the files as they are now.
-        p = proposals.get(i["id"])
-        changes, why = (planned_changes(p, p.get("project") and git_root(os.path.expanduser(p["project"]))) if p
-                        else still_to_do(entries[i["id"]]["edits"][choice]))
+        p = proposals[i["id"]]
+        changes, why = planned_changes(p, p.get("project") and git_root(os.path.expanduser(p["project"])))
         if why:
             result["held"].append({"id": i["id"], "reason": why})
         else:
@@ -995,7 +938,7 @@ def main():
     g = sub.add_parser("gate", help="verify quotes and count distinct sessions per proposal")
     g.add_argument("proposals")
     g.add_argument("--min-sessions", type=int, default=2)
-    r = sub.add_parser("review", help="show proposals or learnings on a local page and wait for the user's choices")
+    r = sub.add_parser("review", help="show proposals on a local page and wait for the user's choices")
     r.add_argument("items")
     r.add_argument("--min-sessions", type=int, default=2)
     r.add_argument("--timeout", type=int, default=86400, help="seconds to wait for a submit")
