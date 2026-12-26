@@ -411,6 +411,39 @@ def test_project_edits_skip_the_page(tmp):
     assert off.returncode != 0 and "nothing is accepted" in off.stderr, off.stderr
 
 
+def test_review_holds_changed_plan(tmp):
+    home = Path(tmp).resolve()
+    repo, cfg = home / "repo", home / "claude"
+    store = cfg / "projects/repo"
+    store.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    env = {**os.environ, "HOME": str(home), "CLAUDE_CONFIG_DIR": str(cfg), "CODEX_HOME": str(home / "no-codex")}
+    (repo / "AGENTS.md").write_text("- shared instructions\n")
+    local, global_rule = repo / "CLAUDE.local.md", cfg / "CLAUDE.md"
+    global_rule.write_text("- global instructions\n")
+    quote = "this repo uses pnpm for installs"
+    for sid in ("a", "b"):
+        write_session(store, sid, [line("user", quote, cwd=str(repo))])
+    plan = {"kind": "add", "scope": "project", "project": str(repo), "target": str(local),
+            "id": "project", "text": "- use pnpm", "why": "npm was used.",
+            "evidence": [{"session": sid, "quote": quote} for sid in ("a", "b")]}
+    user = {**plan, "id": "user", "scope": "user", "target": str(global_rule), "text": "- another lesson"}
+    proposals = home / "proposals.json"
+    proposals.write_text(json.dumps({"proposals": [plan, user]}))
+    for redirect in (False, True):
+        local.write_text("@./AGENTS.md\n")
+        proc, url = start_review(str(proposals), env)
+        assert [i["id"] for i in json.loads(call(url + "data")[1])["items"]] == ["user"]
+        local.unlink()
+        if redirect:
+            local.symlink_to(global_rule)
+        assert call(url + "submit", {"choices": {"user": "reject"}}, Origin=url.rsplit("/", 2)[0])[0] == 200
+        out, err = proc.communicate(timeout=10)
+        assert proc.returncode == 0, err
+        result = json.loads(out)
+        assert result["changes"] == {} and [item["id"] for item in result["held"]] == ["project"], result
+
+
 def item(payload, kind="response_item"):
     return json.dumps({"type": kind, "timestamp": "2026-12-01T00:00:00Z", "payload": payload})
 
@@ -577,6 +610,14 @@ def test_project_instruction_routing(tmp):
     changes, error = retro.planned_changes(proposal, str(repo))
     assert not error and [c["new"] for c in changes if c["file"] == str(local)] == ["run make test", "@./AGENTS.md"]
     assert any(c["new"] == retro.POINTER for c in changes)
+    package = repo / "package"
+    package.mkdir()
+    (package / "AGENTS.md").write_text("- package instructions\n")
+    (repo / ".git/info/exclude").write_text("/package/\n")
+    changes, error = retro.planned_changes(proposal, str(repo))
+    assert changes is None and "package/AGENTS.md" in error
+    (package / "CLAUDE.md").write_text("@./AGENTS.md\n")
+    assert retro.planned_changes(proposal, str(repo))[1] is None
     local.write_text("@./AGENTS.md\n")
     changes, _ = retro.planned_changes(proposal, str(repo))
     assert not any(c["new"] == "@./AGENTS.md" for c in changes)
@@ -608,6 +649,18 @@ def test_project_instruction_routing(tmp):
         {"file": str(shared), "old": "- harmful shared rule", "new": ""}], None)
     assert retro.target_blocked({**remove, "target": str(agents_local)}, str(repo))
     shared.unlink()
+    dot = repo / ".claude"
+    dot.mkdir()
+    (dot / "CLAUDE.md").write_text("- custom Claude instructions\n")
+    assert retro.memory_files(str(repo))["write_to"] == ["~/repo/.claude/CLAUDE.md", "~/repo/AGENTS.override.md"]
+    (dot / "CLAUDE.md").unlink()
+    local.write_text("- private Claude instructions\n")
+    assert retro.memory_files(str(repo))["write_to"] == ["~/repo/CLAUDE.md", "~/repo/AGENTS.override.md"]
+    local.unlink()
+    (repo / "AGENTS.md").unlink()
+    (dot / "AGENTS.md").write_text("- shared fallback instructions\n")
+    assert retro.memory_files(str(repo))["write_to"] == ["~/repo/.claude/AGENTS.md", "~/repo/AGENTS.override.md"]
+    (repo / "AGENTS.md").write_text("- shared instructions\n")
     (claude / "projects").rmdir()
     assert retro.memory_files(str(repo))["write_to"] == ["~/repo/AGENTS.override.md"]
     proposal["target"] = str(override)
@@ -762,6 +815,8 @@ if __name__ == "__main__":
         test_review_page_collects_only_the_users_choices(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_project_edits_skip_the_page(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_review_holds_changed_plan(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_reads_codex_sessions(tmp)
     with tempfile.TemporaryDirectory() as tmp:

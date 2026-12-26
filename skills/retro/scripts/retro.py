@@ -17,6 +17,7 @@ review page) and two lists of skill names or folders holding skills: `exclude`
 """
 import argparse, functools, glob, http.server, json, os, re, secrets, subprocess, sys, tempfile, threading, time
 import shlex, socketserver, webbrowser
+from pathlib import Path
 
 # Present in SKILL.md, so any session that loaded the skill is its own run: never analyzed.
 SENTINEL = "<!-- retro:self-session -->"
@@ -649,6 +650,19 @@ def ignored(path):
                           capture_output=True, timeout=10).returncode != 1
 
 
+def claude_instructions(directory):
+    return [directory / name for name in ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
+            if (directory / name).is_file()]
+
+
+def agents_instructions(directory):
+    return [directory / name for name in ("AGENTS.md", ".claude/AGENTS.md") if (directory / name).is_file()]
+
+
+def claude_uses_fallback(root):
+    return not any(claude_instructions(d) for d in (root, *root.parents))
+
+
 def memory_files(root, user=True):
     """Memory files a session loads, as `targets` (writable) and `context` (read-only: the
     retro must see it so it never proposes a rule the user already has). With a root, also
@@ -672,25 +686,28 @@ def memory_files(root, user=True):
         # only reads the shared ones. Codex does not load AGENTS.local.md by itself: SKILL.md
         # has the retro point its global file at it.
         local_mode = read_config().get("localMode", True)
-        shared_agents = os.path.join(root, "AGENTS.md")
-        shared_claude = os.path.join(root, "CLAUDE.md")
-        claude = os.path.join(root, "CLAUDE.local.md") if local_mode else shared_claude
+        directory = Path(root)
+        shared_agents = agents_instructions(directory)
+        shared_claude = [str(p) for p in claude_instructions(directory) if p.name == "CLAUDE.md"]
+        claude_local = os.path.join(root, "CLAUDE.local.md")
+        claude_shared = next(iter(shared_claude), os.path.join(root, "CLAUDE.md"))
+        claude = claude_local if local_mode else claude_shared
         agents = os.path.join(root, "AGENTS.local.md") if local_mode else codex_project(root)
         has_claude = bool(project_dirs())
         if not has_claude:
             write = [agents]
         else:
-            if not local_mode and not os.path.isfile(claude) and os.path.isfile(shared_agents):
-                claude = shared_agents
-            has_codex = codex_home() or (not local_mode and agents == shared_agents and os.path.isfile(agents))
+            if not local_mode and shared_agents and claude_uses_fallback(directory):
+                claude = str(shared_agents[0])
+            has_codex = codex_home() or (not local_mode and os.path.isfile(agents))
             write = once(claude, agents) if has_codex else [claude]
-        shared = [shared_agents, shared_claude]
+        shared = [*map(str, shared_agents), *shared_claude]
         if not has_claude:
             targets += write
         elif local_mode:
             targets += [claude] if claude in write else [claude, *write]
         else:
-            targets += [*shared, os.path.join(root, "CLAUDE.local.md")]
+            targets += [*shared, claude_local]
         if local_mode:
             context += shared
         override = os.path.join(root, "AGENTS.override.md")
@@ -718,12 +735,14 @@ def project_write_files(project, proposal):
     write = [os.path.expanduser(f) for f in files["write_to"]]
     # A Claude instruction file can add rules of its own alongside an import.
     # Rewrite or remove only when it belongs to the active mode and was named as the target.
-    name = "CLAUDE.local.md" if files["local_mode"] else "CLAUDE.md"
-    claude = os.path.join(project, name)
     target = os.path.realpath(os.path.expanduser(proposal["target"]))
-    if (proposal.get("kind") in ("rewrite", "remove") and shown(claude) in files["targets"]
-            and os.path.realpath(claude) == target and target not in map(os.path.realpath, write)):
-        write.append(claude)
+    names = ("CLAUDE.local.md",) if files["local_mode"] else ("CLAUDE.md", ".claude/CLAUDE.md")
+    if proposal.get("kind") in ("rewrite", "remove") and target not in map(os.path.realpath, write):
+        for name in names:
+            claude = os.path.join(project, name)
+            if shown(claude) in files["targets"] and os.path.realpath(claude) == target:
+                write.append(claude)
+                break
     return write
 
 
@@ -842,8 +861,28 @@ def read_text(path):
         return ""
 
 
-def local_instructions(edits):
-    """Include the wiring for new local instructions in the same review as the lesson."""
+def fallback_conflict(root):
+    """A fallback instruction file that a root import cannot preserve in place."""
+    for parent in root.parents:
+        for path in agents_instructions(parent):
+            return str(path)
+    errors = []
+    for directory, subdirs, files in os.walk(root, onerror=errors.append):
+        if ".git" in subdirs:
+            subdirs.remove(".git")
+        if Path(directory) == root or ("AGENTS.md" not in files and ".claude" not in subdirs):
+            continue
+        directory = Path(directory)
+        for path in agents_instructions(directory):
+            if not claude_instructions(directory):
+                return str(path)
+    if errors:
+        return errors[0].filename
+    return None
+
+
+def wire_project_instructions(edits, project):
+    """Include the imports and pointers that let both agents see the planned changes."""
     changes = list(edits)
     for edit in edits:
         path = os.path.expanduser(edit["file"])
@@ -853,17 +892,19 @@ def local_instructions(edits):
             pointer = codex_global(codex_dir())
             if "AGENTS.local.md" not in read_text(pointer):
                 changes.append({"file": pointer, "old": "", "new": POINTER, "note": "So Codex reads the local file"})
-        if os.path.basename(path) != "CLAUDE.local.md" or os.path.exists(path):
+        if os.path.basename(path) not in ("CLAUDE.md", "CLAUDE.local.md") or os.path.exists(path):
             continue
-        root = os.path.dirname(path)
-        if any(os.path.isfile(os.path.join(root, name)) for name in ("CLAUDE.md", ".claude/CLAUDE.md")):
+        root = Path(project)
+        if not claude_uses_fallback(root):
             continue
-        # Creating CLAUDE.local.md disables Claude's default AGENTS.md fallback.
-        for name in ("AGENTS.md", ".claude/AGENTS.md"):
-            if os.path.isfile(os.path.join(root, name)):
-                changes.append({"file": path, "old": "", "new": "@./" + name,
-                                "note": "Keep Claude Code reading the existing project instructions"})
-    return changes
+        conflict = fallback_conflict(root)
+        if conflict:
+            return None, f"creating {os.path.basename(path)} could hide Claude instructions at {shown(conflict)}"
+        for existing in agents_instructions(root):
+            import_path = os.path.relpath(existing, os.path.dirname(path))
+            changes.append({"file": path, "old": "", "new": "@./" + import_path,
+                            "note": "Keep Claude Code reading the existing project instructions"})
+    return changes, None
 
 
 def planned_changes(p, project):
@@ -898,7 +939,7 @@ def planned_changes(p, project):
                       else "old text is not in the file(s) it would change")
     changes = [{"file": f, "old": old, "new": new} for f in files]
     if scope == "project":
-        changes = local_instructions(changes)
+        return wire_project_instructions(changes, project)
     return changes, None
 
 
@@ -911,7 +952,7 @@ def described(change, p, project):
             flags.append("committed, so others will see it")
         elif not ignored(path):
             flags.append("git does not ignore it yet; it will be kept out of commits")
-    return {**change, "file": shown(path), "flags": flags}
+    return {**change, "file": shown(os.path.realpath(path)), "flags": flags}
 
 
 def review_items(data, min_sessions):
@@ -947,13 +988,13 @@ def review_items(data, min_sessions):
     return items, held
 
 
-def project_only(item, proposal):
-    """True when the item and every suggested edit stay inside one project, so `autoApplyProjectEdits`
+def project_only(edits, proposal):
+    """True when the proposal and every edit stay inside one project, so `autoApplyProjectEdits`
     may decide it. A file the user's agents load everywhere is never a project file."""
     root = proposal.get("project") and git_root(os.path.expanduser(proposal["project"]))
     if proposal.get("scope") not in ("project", "skill") or not root:
         return False
-    paths = [os.path.expanduser(c["file"]) for c in item["edits"][item["suggest"]]]
+    paths = [os.path.expanduser(c["file"]) for c in edits]
     homes = [os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude", codex_dir(), "~/.agents"]
     everywhere = {os.path.realpath(f) for f in user_files()}
     return all(inside(p, root) and os.path.realpath(p) not in everywhere
@@ -1055,8 +1096,13 @@ def cmd_review(args):
             os.remove(stale)
     items, held = review_items(data, args.min_sessions)
     proposals = {p.get("id"): p for p in data.get("proposals") or []}
+    def edit_key(edit):
+        return (os.path.expanduser(edit["file"]), edit["old"], edit["new"])
+
+    reviewed = {i["id"]: {edit_key(c) for c in i["edits"][i["suggest"]]} for i in items}
     auto = {i["id"]: i["suggest"] for i in items
-            if read_config().get("autoApplyProjectEdits", True) and project_only(i, proposals[i["id"]])}
+            if read_config().get("autoApplyProjectEdits", True)
+            and project_only(i["edits"][i["suggest"]], proposals[i["id"]])}
     asked = [i for i in items if i["id"] not in auto]
     page = {"title": data.get("title") or "retro", "items": asked, "held": held}
     choices, notes = serve_review(page, stem, args.timeout, not args.no_open) if asked else ({}, {})
@@ -1073,22 +1119,28 @@ def cmd_review(args):
         # The page may have waited for hours, and another retro may have written meanwhile:
         # plan again from the files as they are now.
         p = proposals[i["id"]]
-        changes, why = planned_changes(p, p.get("project") and git_root(os.path.expanduser(p["project"])))
-        if changes:
-            reviewed = {c["file"] for c in i["edits"][choice]}
-            if any(shown(os.path.expanduser(c["file"])) not in reviewed for c in changes):
-                why = "the target files or required instructions changed during review"
+        project = p.get("project") and git_root(os.path.expanduser(p["project"]))
+        why = target_blocked(p, project)
+        if not why:
+            changes, why = planned_changes(p, project)
         if why:
             result["held"].append({"id": i["id"], "reason": why})
-        else:
-            selected = []
-            for change in changes:
-                path = shown(os.path.expanduser(change["file"]))
-                key = (path, change["old"], change["new"])
-                if key not in included:
-                    selected.append({"file": path, "old": change["old"], "new": change["new"]})
-                    included.add(key)
-            result["changes"][i["id"]] = selected
+            continue
+        changes = [{**c, "file": os.path.realpath(c["file"])} for c in changes]
+        if any(edit_key(c) not in reviewed[i["id"]] for c in changes):
+            why = "the target files or required instructions changed during review"
+        elif i["id"] in auto and not project_only(changes, p):
+            why = "the proposal now needs explicit review"
+        if why:
+            result["held"].append({"id": i["id"], "reason": why})
+            continue
+        selected = []
+        for change in changes:
+            key = edit_key(change)
+            if key not in included:
+                selected.append({"file": shown(change["file"]), "old": change["old"], "new": change["new"]})
+                included.add(key)
+        result["changes"][i["id"]] = selected
     with open(decisions, "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2, ensure_ascii=False)
     json.dump(result, sys.stdout, indent=2, ensure_ascii=False)

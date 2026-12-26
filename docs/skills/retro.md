@@ -100,7 +100,7 @@ Set in `~/.config/retro/config.json`. It applies to every project.
 | `true` (default) | `CLAUDE.local.md`, plus `AGENTS.local.md` when `~/.codex` exists | Only read. A rule there that was ignored gets sharper wording in your local file; one that did harm is reported as a note |
 | `false` | The active project instruction files. Codex uses an existing `AGENTS.override.md` in preference to `AGENTS.md`. Claude Code may still use `AGENTS.md` through fallback or import. | Edits can be committed with the repository |
 
-When a new `CLAUDE.local.md` would hide existing shared instructions, retro adds an explicit import for `AGENTS.md` or `.claude/AGENTS.md` in that file. [Claude Code instruction discovery](https://code.claude.com/docs/en/memory#agents-md)
+In shared mode retro uses an existing `.claude/CLAUDE.md` when the root `CLAUDE.md` is absent. If Claude Code uses the fallback, an existing `AGENTS.md` or `.claude/AGENTS.md` can receive the Claude lesson directly. When creating a Claude instruction file, retro imports existing project fallback files and holds proposals that could hide nested or ancestor instructions. [Claude Code instruction discovery](https://code.claude.com/docs/en/memory#agents-md)
 
 An existing rule in the active Claude instruction file can still be rewritten or removed when that file imports the Codex destination. New rules go to the imported destination.
 

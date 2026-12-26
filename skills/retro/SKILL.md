@@ -50,13 +50,15 @@ A lesson's `scope` picks where it lands:
     `AGENTS.local.md` for Codex). `CLAUDE.md` and `AGENTS.md` are shared, so they are only
     read: a `violated` line there becomes an `add` of sharper wording to `write_to`, and a
     `harmful` one is reported as a note.
-  - false: the shared project files in `write_to`. For Codex an existing
+  - false: the shared project files in `write_to`. An existing
+    `.claude/CLAUDE.md` can be the Claude destination. For Codex an existing
     `AGENTS.override.md` takes precedence over its sibling `AGENTS.md`.
   - A `rewrite` or `remove` may also target an existing rule directly in the
     Claude instruction file for the chosen mode, even when it imports the
     Codex destination and is omitted from `write_to`.
-- When creating `CLAUDE.local.md` would hide Claude Code's fallback instructions,
-  keep the script's `@./AGENTS.md` import on its own line, once per file.
+- When creating a Claude instruction file would hide the project's fallback
+  instructions, keep the imports planned by the script. A proposal is held if
+  creation could hide nested or ancestor instructions that need their own scope.
 - Codex loads `AGENTS.local.md` only when told to. When a proposal writes one and Codex's
   global file does not mention it, the review page adds the line that does to that
   proposal's changes.
@@ -156,8 +158,9 @@ and leave it unchanged.
    including accepted ones the files already covered by then. Make exactly those edits,
    without asking again in chat. Read each file just before you edit it, since another
    retro may have written since: leave out an `add` the file already says, and report a
-   `rewrite` or `remove` whose `old` is gone. Resolve any existing instruction-file
-   symlink before editing. In each `file`, replace `old` with `new`; an
+   `rewrite` or `remove` whose `old` is gone. The plan names the resolved file.
+   If that path now resolves somewhere else, hold the change for a new review.
+   In each `file`, replace `old` with `new`. An
    empty `old` adds `new` where the file keeps such rules, creating the file when missing.
    They are the routing decision: write them directly, with no other memory skill in
    between. Before writing a file in a project's `not_ignored`, add its name to the file
