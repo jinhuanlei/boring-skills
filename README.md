@@ -23,7 +23,7 @@ Install independent copies for Claude Code and Codex with [`skills`](https://www
 
 ```sh
 # install specific skills globally
-npx skills add jinhuanlei/boring-skills -g --copy -a claude-code codex -s retro tidy-skills
+npx skills add jinhuanlei/boring-skills -g --copy -a claude-code codex -s retro save-rule tidy-skills
 
 # install everything globally
 npx skills add jinhuanlei/boring-skills -g --copy -a claude-code codex -s '*'

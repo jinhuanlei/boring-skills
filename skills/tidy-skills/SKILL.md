@@ -129,15 +129,22 @@ actually cares about.
 
 Present: targets table (skill / source / scope / class / one-line reason), dependency
 impact (inbound, outbound, cross-scope, capability loss, uncertainties + the files that
-caused them), and the proposed action — exact keep list, exact delete list per scope, exact
-commands. A removal without `--agent` can affect both agents. For a request scoped
-to one agent, check CLI support and any shared paths before proposing a command.
+caused them), and the proposed action — exact keep list, exact delete list per scope and
+agent, exact commands. For a request scoped to one agent, use `--agent <agent>` only
+if the CLI supports it and the other agent's copy and access will survive. Independent
+copies can still be affected by the same removal. When the other agent also has access
+to that name in the same scope, confirm the CLI behavior in an isolated fixture with
+the same CLI version and install layout. If the paths are shared, the other copy
+would be removed, or the outcome cannot be verified, classify it as unsafe or uncertain
+and propose no removal.
 Then ask for approval or amendment.
 
 ### 5. Remove
 
-After explicit approval, re-check the installed list (the plan may be stale), then one bulk
-command per scope:
+After explicit approval, re-check the installed list, paths, and retained dependencies.
+If the scope or inventory changed, get approval for the updated plan. Run the approved
+commands verbatim, grouped by scope and agent. The unfiltered forms are for removals
+approved across all agents in the given scope:
 
 ```sh
 npx skills remove <names> -g -y     # global
@@ -148,9 +155,12 @@ If one scope fails, stop. Report partial completion; don't attempt destructive r
 
 ### 6. Verify
 
-Re-run the list commands, confirm removed entries are gone from lock files, confirm
-retained dependencies survive, and re-grep for references to what was removed. Report any
-stale reference from the step 2 search as a follow-up. Offer to fix them,
+Re-run the list commands, check lock files, confirm retained dependencies survive,
+and re-grep for references to what was removed. Report any retained copies by path and
+agent. When the same name is retained for another agent,
+the lock entry may remain. Verify that the exact approved paths disappeared and
+the retained paths still load. Treat a success exit with the wrong final state as a failure.
+Report stale references from the step 2 search as a follow-up. Offer to fix them,
 but only edit after the user says yes to that edit.
 
 ## Error handling

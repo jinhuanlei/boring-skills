@@ -536,11 +536,18 @@ def test_codex_command_events(tmp):
                    "exit_code": code, "status": "failed" if code else "completed", "aggregated_output": output}
         return item({"type": "item_completed", "item": command}, "event_msg")
 
+    legacy = "Chunk ID: abc\nWall time: 0.1 seconds\nProcess exited with code 1\nOutput:\nmissing compiler"
+    success = "Wall time: 0.1 seconds\nProcess exited with code 0\nOutput:\nProcess exited with code 1"
+    response = "Exit code: 2\nmissing compiler (as seen by the model)"
     path = write_session(tmp, "commands", [
         execution("build", 2, "missing compiler"),
-        item({"type": "function_call_output", "call_id": "build", "output": "Exit code: 2\nmissing compiler"}),
+        item({"type": "function_call_output", "call_id": "build", "output": response}),
         execution("check", 0, "ok"),
+        item({"type": "function_call_output", "call_id": "check", "output": success}),
         execution("test", 1, "missing test runner"),
+        item({"type": "function_call_output", "call_id": "late", "output": "no test configuration"}),
+        execution("late", 1, ""),
+        item({"type": "function_call_output", "call_id": "legacy", "output": legacy}),
         item({"type": "custom_tool_call_output", "call_id": "wrapper", "output": "batch result"}),
         item({"type": "function_call_output", "output": '{"exit_code":1,"output":"legacy failure"}'}),
         message("user", retro.SENTINEL),
@@ -548,9 +555,12 @@ def test_codex_command_events(tmp):
     ])
     events, meta = retro.read_codex_session(path)
     assert [text for role, text in events if role == "tool_error"] == [
-        "missing compiler", "missing test runner", '{"exit_code":1,"output":"legacy failure"}']
+        "missing compiler", "missing test runner", "no test configuration", legacy,
+        '{"exit_code":1,"output":"legacy failure"}']
+    assert response.replace("\n", " ") in retro.full_text(events)
     trace = retro.distill(events, "commands", {**meta, "agent": "codex"})
     assert "make test\n  -> ⟦retro: failed⟧ missing test runner" in trace
+    assert trace.count("⟦retro: failed⟧") == 5 and "as seen by the model" not in trace
     assert "after retro" not in trace
 
 
@@ -570,6 +580,14 @@ def test_project_instruction_routing(tmp):
     local.write_text("@./AGENTS.md\n")
     changes, _ = retro.planned_changes(proposal, str(repo))
     assert not any(c["new"] == "@./AGENTS.md" for c in changes)
+    agents_local = repo / "AGENTS.local.md"
+    agents_local.write_text("- keep this\n")
+    local.write_text("@./AGENTS.local.md\n- old local rule\n")
+    replace = {**proposal, "kind": "rewrite", "old": "- old local rule", "text": "- new local rule"}
+    assert retro.target_blocked(proposal, str(repo))
+    assert not retro.target_blocked(replace, str(repo))
+    assert retro.planned_changes(replace, str(repo)) == ([
+        {"file": str(local), "old": "- old local rule", "new": "- new local rule"}], None)
     local.unlink()
     (repo / "CLAUDE.md").symlink_to("AGENTS.md")
     changes, _ = retro.planned_changes(proposal, str(repo))
@@ -582,6 +600,14 @@ def test_project_instruction_routing(tmp):
     override.touch()
     assert retro.memory_files(str(repo))["write_to"] == ["~/repo/AGENTS.md", "~/repo/AGENTS.override.md"]
     assert "~/repo/AGENTS.md" not in retro.codex_memory_files(str(repo))
+    shared = repo / "CLAUDE.md"
+    shared.write_text("@./AGENTS.override.md\n- harmful shared rule\n")
+    remove = {**proposal, "target": str(shared), "kind": "remove", "old": "- harmful shared rule"}
+    assert not retro.target_blocked(remove, str(repo))
+    assert retro.planned_changes(remove, str(repo)) == ([
+        {"file": str(shared), "old": "- harmful shared rule", "new": ""}], None)
+    assert retro.target_blocked({**remove, "target": str(agents_local)}, str(repo))
+    shared.unlink()
     (claude / "projects").rmdir()
     assert retro.memory_files(str(repo))["write_to"] == ["~/repo/AGENTS.override.md"]
     proposal["target"] = str(override)
@@ -616,6 +642,15 @@ def test_same_name_skills(tmp):
         [result] = retro.run_gate([proposal], 1)
         assert result["pass"] and result["verified_sessions"] == [expected], result
         assert not retro.run_gate([proposal], 2)[0]["pass"]
+    other = home / ".agents/skills/check/SKILL.md"
+    other.parent.mkdir(parents=True)
+    other.write_text("fixture")
+    write_session(days, "rollout-ambiguous", [item({"cwd": str(repo), "id": "ambiguous"}, "session_meta"),
+                  message("user", f"<skill><name>check</name><path>{other}</path></skill>"), *said(quote),
+                  message("user", f"<skill><name>check</name><path>{paths[0]}</path></skill>")])
+    ambiguous = {**proposal, "target": str(paths[0]), "evidence": [{"session": "rollout-ambiguous", "quote": quote}]}
+    assert not retro.run_gate([ambiguous], 1)[0]["pass"]
+    other.unlink()
     paths[1].unlink()
     paths[1].parent.rmdir()
     paths[1].parent.symlink_to(paths[0].parent)

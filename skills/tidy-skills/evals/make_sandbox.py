@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a throwaway home, project and fake `npx skills` for the tidy-skills evals.
 
-Usage: make_sandbox.py DEST [--fail-remove] [--codex]
+Usage: make_sandbox.py DEST [--fail-remove] [--codex] [--split-copies]
 
 Skill names are fake on purpose: a command that escapes the sandbox matches nothing real.
 Fixtures are generated, not committed, so `skills add` never lists them as real skills.
@@ -70,7 +70,11 @@ elif words[:2] == ["skills", "remove"] and words[2:]:
     for n in names:
         shutil.rmtree(skills / n)
         if is_global:
-            (root / "home/.claude/skills" / n).unlink(missing_ok=True)
+            claude_copy = root / "home/.claude/skills" / n
+            if claude_copy.is_dir() and not claude_copy.is_symlink():
+                shutil.rmtree(claude_copy)
+            else:
+                claude_copy.unlink(missing_ok=True)
             lock_path = root / "home/.agents/.skill-lock.json"
             lock = json.loads(lock_path.read_text())
             lock["skills"].pop(n, None)
@@ -94,6 +98,7 @@ def main():
     p.add_argument("dest")
     p.add_argument("--fail-remove", action="store_true")
     p.add_argument("--codex", action="store_true", help="Use a Codex project with an override dependency")
+    p.add_argument("--split-copies", action="store_true", help="Install independent global acme-notes copies")
     args = p.parse_args()
 
     dest = pathlib.Path(args.dest).resolve()
@@ -104,7 +109,10 @@ def main():
 
     for name in SKILLS:
         add_skill(agents, name)
-        (claude / name).symlink_to(f"../../.agents/skills/{name}")
+        if args.split_copies and name == "acme-notes":
+            add_skill(claude, name)
+        else:
+            (claude / name).symlink_to(f"../../.agents/skills/{name}")
     (agents / "acme-research" / "references").mkdir()
     (agents / "acme-research" / "references" / "source-quality.md").write_text("Prefer primary sources.\n")
     (claude / "acme-ghost").symlink_to("../../.agents/skills/acme-ghost")  # broken on purpose

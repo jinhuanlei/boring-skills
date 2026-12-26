@@ -52,6 +52,9 @@ A lesson's `scope` picks where it lands:
     `harmful` one is reported as a note.
   - false: the shared project files in `write_to`. For Codex an existing
     `AGENTS.override.md` takes precedence over its sibling `AGENTS.md`.
+  - A `rewrite` or `remove` may also target an existing rule directly in the
+    Claude instruction file for the chosen mode, even when it imports the
+    Codex destination and is omitted from `write_to`.
 - When creating `CLAUDE.local.md` would hide Claude Code's fallback instructions,
   keep the script's `@./AGENTS.md` import on its own line, once per file.
 - Codex loads `AGENTS.local.md` only when told to. When a proposal writes one and Codex's
@@ -113,8 +116,8 @@ and leave it unchanged.
    `retro.py gate <that file> --min-sessions 2`. The script rejects a quote it cannot find,
    evidence for a `project` proposal from another project's session, evidence for a
    `skill` proposal from a session that never used the skill, and any target outside its
-   scope's files: the `user_write_to` files, the project's `write_to` files, or an editable
-   skill's folder. A proposal with `"pass": false` is held: list it with the
+   scope's files: the `user_write_to` files, the allowed project instruction files
+   above, or an editable skill's folder. A proposal with `"pass": false` is held: list it with the
    script's reason and leave it out of the review. Done when every proposal shown to the
    user has `"pass": true`.
    **Project edits are automatic.** `review` decides by itself every item that stays inside one
@@ -176,8 +179,8 @@ The batch steps with four changes:
 
 - **Prepare** becomes `retro.py files --root '<session starting directory>'`.
   The script resolves the repository root. In Codex read `codex_context` for the
-  instructions that apply down to the starting directory. Use `write_to` for project
-  targets, `user_write_to` for user targets and `skills` for the skill inventory.
+  instructions that apply down to the starting directory. Use the project routing
+  rules above, `user_write_to` for user targets and `skills` for the skill inventory.
 - **Analyze**: grade this conversation yourself against
   [`references/analyze.md`](references/analyze.md), quoting only what was said before
   `/retro` was typed, with `current` as the session id.

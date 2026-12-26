@@ -102,13 +102,15 @@ Set in `~/.config/retro/config.json`. It applies to every project.
 
 When a new `CLAUDE.local.md` would hide existing shared instructions, retro adds an explicit import for `AGENTS.md` or `.claude/AGENTS.md` in that file. [Claude Code instruction discovery](https://code.claude.com/docs/en/memory#agents-md)
 
+An existing rule in the active Claude instruction file can still be rewritten or removed when that file imports the Codex destination. New rules go to the imported destination.
+
 Missing files are created. In local mode, a file git does not ignore yet is added to `.git/info/exclude`, never to `.gitignore`.
 
 Everything else that loads into a session is read as **context** and never edited by a proposal: the project's `CLAUDE.md` and `AGENTS.md` (in local mode), `~/.claude/rules/*.md`, the project's `.claude/rules/*.md`, Claude Code's auto memory (`MEMORY.md`), and plugins. A lesson already stated there is dropped.
 
 ### Which skills count as yours
 
-The inventory groups symlinks by real path. Independent copies with the same name appear under `copies`. Each copy has its own agents and edit permissions. A quote counts only for the matching copy, using the recorded skill path when Codex provides one.
+The inventory groups symlinks by real path. Independent copies with the same name appear under `copies`. Each copy has its own agents and edit permissions. A quote counts only for the matching copy, using the recorded skill path when Codex provides one. A session that loaded multiple paths for the same skill name cannot count toward a copy-specific edit.
 
 The script decides from the skill's real path (after following symlinks). A skill in `~/.claude/skills`, `~/.agents/skills`, or the project's `.claude/skills` or `.agents/skills` is editable only when none of these hold:
 

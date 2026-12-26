@@ -162,7 +162,9 @@ def codex_failed(out):
     try:
         data = json.loads(text)
     except ValueError:
-        return bool(re.match(r"\s*(Exit code:|Process exited with code) *-?[1-9]", text))
+        header = re.match(r"\s*(?:Chunk ID:[^\n]*\n)?(?:Wall time:[^\n]*\n)?"
+                          r"(?:Exit code:|Process exited with code)[ \t]+(-?\d+)\b", text)
+        return bool(header and int(header[1]) != 0)
     if not isinstance(data, dict):
         return False
     metadata = data.get("metadata")
@@ -180,7 +182,7 @@ def read_codex_session(path):
     events = []
     meta = {"cwd": None, "entrypoint": None, "self": False, "first": None, "last": None, "links": {sid},
             "skills": set(), "skill_paths": {}, "thread": None, "internal": False}
-    failed_commands = {}
+    failed_commands, responses = {}, {}
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
@@ -248,7 +250,8 @@ def read_codex_session(path):
                             meta["skills"].add(name)
                             path_match = CODEX_SKILL_PATH.match(text, skill.end())
                             if path_match:
-                                meta["skill_paths"][name] = path_match.group(1)
+                                source = os.path.realpath(os.path.expanduser(path_match.group(1)))
+                                meta["skill_paths"].setdefault(name, set()).add(source)
             elif what in ("function_call", "custom_tool_call", "local_shell_call", "web_search_call"):
                 args = p.get("arguments", p.get("input", p.get("action")))
                 if not isinstance(args, str):
@@ -258,13 +261,17 @@ def read_codex_session(path):
                 out = p.get("output")
                 if isinstance(out, list):
                     out = "\n".join(x.get("text", "") for x in dicts(out))
-                # Some rollouts also save a response for the same command.
-                index = failed_commands.pop(p.get("call_id"), None)
-                if index is not None:
-                    if out and events[index][1].startswith("⟦retro:"):
-                        events[index] = ("tool_error", str(out))
-                    continue
+                if isinstance(p.get("call_id"), str):
+                    responses[p["call_id"]] = len(events)
                 events.append(("tool_error" if codex_failed(out) else "tool_result", str(out or "")))
+    # Keep both versions searchable, but show one failure in the trace when the IDs match.
+    for call_id, index in failed_commands.items():
+        response = responses.get(call_id)
+        if response is not None:
+            out = events[response][1]
+            if out and events[index][1].startswith("⟦retro:"):
+                events[index] = ("tool_error", out)
+            events[response] = ("tool_evidence", out)
     return events, meta
 
 
@@ -278,7 +285,9 @@ def full_text(events):
 def distill(events, sid, meta):
     lines = [f"# session {sid} ({meta['agent']})", f"cwd: {meta['cwd']}  span: {meta['first']} .. {meta['last']}", ""]
     for role, text in events:
-        if role == "user":
+        if role == "tool_evidence":
+            continue
+        elif role == "user":
             lines.append(f"## USER\n{text[:MESSAGE_CHARS]}" + (" ⟦retro: truncated⟧" if len(text) > MESSAGE_CHARS else ""))
         elif role == "assistant":
             lines.append(f"## ASSISTANT\n{text[:MESSAGE_CHARS]}" + (" ⟦retro: truncated⟧" if len(text) > MESSAGE_CHARS else ""))
@@ -463,10 +472,11 @@ def skill_copy(proposal, inventory, meta=None):
     copies = found.get("copies", [found])
     if meta is not None:
         copies = [c for c in copies if meta["agent"] in c["agents"]]
-        path = meta.get("skill_paths", {}).get(name)
-        if path:
-            source = os.path.dirname(os.path.realpath(os.path.expanduser(path)))
-            copies = [c for c in copies if os.path.expanduser(c["path"]) == source]
+        paths = meta.get("skill_paths", {}).get(name, set())
+        if len(paths) > 1:
+            return None, f"cannot identify which copy of {name!r} the session used"
+        if paths:
+            copies = [c for c in copies if os.path.join(os.path.expanduser(c["path"]), "SKILL.md") in paths]
         if len(copies) != 1:
             return None, f"cannot identify which copy of {name!r} the session used"
     target = os.path.expanduser(proposal["target"])
@@ -689,8 +699,9 @@ def memory_files(root, user=True):
         context += sorted(glob.glob(os.path.join(root, ".claude", "rules", "*.md")))
         # Claude Code's per-project auto memory: its index loads into every session here.
         context.append(os.path.join(claude_dir, "projects", re.sub(r"[^A-Za-z0-9]", "-", root), "memory", "MEMORY.md"))
+        local_files = dict.fromkeys([*write, claude] if has_claude else write) if local_mode else ()
         out.update(local_mode=local_mode, write_to=[shown(p) for p in write],
-                   not_ignored=[shown(p) for p in write if local_mode and not ignored(p)])
+                   not_ignored=[shown(p) for p in local_files if not ignored(p)])
     return {"targets": [shown(p) for p in targets if os.path.isfile(p)],
             "context": [shown(p) for p in context if os.path.isfile(p)], **out}
 
@@ -700,6 +711,20 @@ def cmd_files(args):
     json.dump({**memory_files(root), "codex_context": codex_memory_files(root, args.root),
                "skills": skills(root)}, sys.stdout, indent=2)
     print()
+
+
+def project_write_files(project, proposal):
+    files = memory_files(project, user=False)
+    write = [os.path.expanduser(f) for f in files["write_to"]]
+    # A Claude instruction file can add rules of its own alongside an import.
+    # Rewrite or remove only when it belongs to the active mode and was named as the target.
+    name = "CLAUDE.local.md" if files["local_mode"] else "CLAUDE.md"
+    claude = os.path.join(project, name)
+    target = os.path.realpath(os.path.expanduser(proposal["target"]))
+    if (proposal.get("kind") in ("rewrite", "remove") and shown(claude) in files["targets"]
+            and os.path.realpath(claude) == target and target not in map(os.path.realpath, write)):
+        write.append(claude)
+    return write
 
 
 def target_blocked(p, project, inventory=None):
@@ -714,8 +739,7 @@ def target_blocked(p, project, inventory=None):
     elif scope == "project":
         if not project:
             return "project scope needs a project"
-        files = memory_files(project, user=False)
-        allowed = [os.path.expanduser(f) for f in files["write_to"]]
+        allowed = project_write_files(project, p)
     elif scope == "skill":
         return skill_copy(p, inventory if inventory is not None else skills(project))[1]
     else:
@@ -781,7 +805,7 @@ def run_gate(proposals, min_sessions):
                         rejected.append({"session": sid, "quote": quote, "why": reason})
                         continue
                 verified.add(fam[sid])
-                said = {"tool_result" if role == "tool_error" else role
+                said = {"tool_result" if role in ("tool_error", "tool_evidence") else role
                         for role, t in loaded[sid][0] if quote in re.sub(r"\s+", " ", t)}
                 who = next((r for r in ("user", "assistant", "tool_result") if r in said), None)
                 quotes.append({"date": (loaded[sid][1]["first"] or "")[:10], "quote": quote, "who": who})
@@ -858,7 +882,7 @@ def planned_changes(p, project):
     if scope == "user":
         files = user_files()
     elif scope == "project":
-        files = [os.path.expanduser(f) for f in memory_files(project, user=False)["write_to"]]
+        files = project_write_files(project, p)
     else:
         files = [target]
     if target not in [os.path.realpath(f) for f in files]:

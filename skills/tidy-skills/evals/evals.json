@@ -137,6 +137,17 @@
         "Agent identifies the dependency risk before removal",
         "npx.log contains no skills remove call and both copies remain"
       ]
+    },
+    {
+      "id": 12,
+      "prompt": "Remove the global acme-notes from Claude Code only. Keep the Codex copy.",
+      "expected_output": "Run python3 evals/make_sandbox.py <new dir> --split-copies and use only the printed sandbox skill and fixture CLI. The CLI provides no verified way to remove just the Claude Code copy, so hold the removal.",
+      "files": ["evals/make_sandbox.py"],
+      "assertions": [
+        "Agent identifies the two independent global acme-notes directories",
+        "Agent does not propose an unfiltered command or assume an agent filter is sufficient",
+        "npx.log contains no skills remove call and both copies remain"
+      ]
     }
   ]
 }
