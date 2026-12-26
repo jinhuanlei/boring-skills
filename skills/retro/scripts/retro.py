@@ -4,7 +4,7 @@ and gate proposed memory edits on verified quotes. The model judges; this script
 
   retro.py prepare (--root PATH | --all-projects) [--since 7d] [--source all] [--out DIR]
   retro.py gate PROPOSALS.json [--min-sessions 2]
-  retro.py review ITEMS.json [--min-sessions 2] [--timeout S] [--no-open]
+  retro.py review ITEMS.json [--min-sessions 2] [--timeout S] [--no-open] [--plan]
   retro.py files --root PATH
 
 Stdlib only. Reads ~/.claude/projects (and $CLAUDE_CONFIG_DIR/projects) and the sessions
@@ -16,7 +16,8 @@ review page) and two lists of skill names or folders holding skills: `exclude`
 (never editable) and `include` (when set, only these can be editable).
 """
 import argparse, functools, glob, http.server, json, os, re, secrets, subprocess, sys, tempfile, threading, time
-import webbrowser
+import shlex, socketserver, webbrowser
+from pathlib import Path
 
 # Present in SKILL.md, so any session that loaded the skill is its own run: never analyzed.
 SENTINEL = "<!-- retro:self-session -->"
@@ -32,6 +33,7 @@ TMP_PREFIXES = ("/tmp/", "/private/tmp/", "/private/var/folders/", "/var/folders
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 COMMAND = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
 CODEX_SKILL = re.compile(r"<skill>\s*<name>([^<]+)</name>")
+CODEX_SKILL_PATH = re.compile(r"\s*<path>([^<]+)</path>")
 # The Codex IDE extension puts the context it adds above this line, what the user typed below.
 CODEX_REQUEST = "## My request for Codex:"
 CODEX_INTERNAL = ("subagent", "guardian_review", "memory_consolidation")
@@ -156,15 +158,21 @@ def dicts(value):
 
 
 def codex_failed(out):
-    """True when a Codex tool output reports a non-zero exit: older rollouts wrap the output
-    as JSON with `metadata.exit_code`, newer ones start with an exit-code line."""
+    """Legacy shell output and JSON envelopes used by Codex command tools."""
     text = str(out or "")
     try:
         data = json.loads(text)
-        code = data.get("metadata", {}).get("exit_code") if isinstance(data, dict) else None
-        return isinstance(code, int) and code != 0
     except ValueError:
-        return bool(re.match(r"\s*(Exit code:|Process exited with code) *[1-9]", text))
+        header = re.match(r"\s*(?:Chunk ID:[^\n]*\n)?(?:Wall time:[^\n]*\n)?"
+                          r"(?:Exit code:|Process exited with code)[ \t]+(-?\d+)\b", text)
+        return bool(header and int(header[1]) != 0)
+    if not isinstance(data, dict):
+        return False
+    metadata = data.get("metadata")
+    code = data.get("exit_code")
+    if code is None and isinstance(metadata, dict):
+        code = metadata.get("exit_code")
+    return type(code) is int and code != 0
 
 
 def read_codex_session(path):
@@ -174,7 +182,8 @@ def read_codex_session(path):
     sid = session_id(path)
     events = []
     meta = {"cwd": None, "entrypoint": None, "self": False, "first": None, "last": None, "links": {sid},
-            "skills": set(), "thread": None, "internal": False}
+            "skills": set(), "skill_paths": {}, "thread": None, "internal": False}
+    failed_commands, responses = {}, {}
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
@@ -205,6 +214,18 @@ def read_codex_session(path):
                     text = str(p.get("message") or "")
                 elif what == "item_completed" and item.get("type") == "UserMessage":
                     text = "".join(c.get("text", "") for c in dicts(item.get("content")) if c.get("type") == "text")
+                elif what == "item_completed" and item.get("type") == "CommandExecution":
+                    code = item.get("exit_code")
+                    if item.get("status") == "failed" or (type(code) is int and code != 0):
+                        # One code-mode tool can run several commands, each with its own id.
+                        command = item.get("command") or []
+                        if isinstance(command, list):
+                            command = shlex.join(map(str, command))
+                        output = item.get("aggregated_output") or f"⟦retro: failed, exit {code}, no output⟧"
+                        events.extend([("tool_use", str(command)), ("tool_error", str(output))])
+                        if isinstance(item.get("id"), str):
+                            failed_commands[item["id"]] = len(events) - 1
+                    continue
                 else:
                     continue
                 text = text.split(CODEX_REQUEST, 1)[-1].strip()
@@ -222,7 +243,16 @@ def read_codex_session(path):
                     if any(SENTINEL in t for t in texts):
                         meta["self"] = True
                         break
-                    meta["skills"].update(m.group(1) for m in map(CODEX_SKILL.match, map(str.lstrip, texts)) if m)
+                    for text in texts:
+                        text = text.lstrip()
+                        skill = CODEX_SKILL.match(text)
+                        if skill:
+                            name = skill.group(1)
+                            meta["skills"].add(name)
+                            path_match = CODEX_SKILL_PATH.match(text, skill.end())
+                            if path_match:
+                                source = os.path.realpath(os.path.expanduser(path_match.group(1)))
+                                meta["skill_paths"].setdefault(name, set()).add(source)
             elif what in ("function_call", "custom_tool_call", "local_shell_call", "web_search_call"):
                 args = p.get("arguments", p.get("input", p.get("action")))
                 if not isinstance(args, str):
@@ -232,7 +262,17 @@ def read_codex_session(path):
                 out = p.get("output")
                 if isinstance(out, list):
                     out = "\n".join(x.get("text", "") for x in dicts(out))
+                if isinstance(p.get("call_id"), str):
+                    responses[p["call_id"]] = len(events)
                 events.append(("tool_error" if codex_failed(out) else "tool_result", str(out or "")))
+    # Keep both versions searchable, but show one failure in the trace when the IDs match.
+    for call_id, index in failed_commands.items():
+        response = responses.get(call_id)
+        if response is not None:
+            out = events[response][1]
+            if out and events[index][1].startswith("⟦retro:"):
+                events[index] = ("tool_error", out)
+            events[response] = ("tool_evidence", out)
     return events, meta
 
 
@@ -246,7 +286,9 @@ def full_text(events):
 def distill(events, sid, meta):
     lines = [f"# session {sid} ({meta['agent']})", f"cwd: {meta['cwd']}  span: {meta['first']} .. {meta['last']}", ""]
     for role, text in events:
-        if role == "user":
+        if role == "tool_evidence":
+            continue
+        elif role == "user":
             lines.append(f"## USER\n{text[:MESSAGE_CHARS]}" + (" ⟦retro: truncated⟧" if len(text) > MESSAGE_CHARS else ""))
         elif role == "assistant":
             lines.append(f"## ASSISTANT\n{text[:MESSAGE_CHARS]}" + (" ⟦retro: truncated⟧" if len(text) > MESSAGE_CHARS else ""))
@@ -374,16 +416,24 @@ def skills(root, user=True):
     `include` or, when that is not set, inside a git working tree. Anything else is
     someone else's or unknown, so its lessons stay notes."""
     claude_dir = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
-    # Codex's folder comes first at each level, so a Claude Code skill of the same name wins.
-    dirs = [os.path.expanduser("~/.agents/skills"), os.path.join(claude_dir, "skills")] if user else []
+    dirs = []
+    if user:
+        dirs.append(("codex", os.path.expanduser("~/.agents/skills")))
+        dirs.append(("claude", os.path.join(claude_dir, "skills")))
     if root:
-        dirs += [os.path.join(root, ".agents", "skills"), os.path.join(root, ".claude", "skills")]
+        dirs.append(("codex", os.path.join(root, ".agents", "skills")))
+        dirs.append(("claude", os.path.join(root, ".claude", "skills")))
     lock = read_json(os.path.expanduser("~/.agents/.skill-lock.json")).get("skills") or {}
     exclude, include = skill_filters()
-    out = {}
-    for d in dirs:
+    copies = {}
+    for agent, d in dirs:
         for skill_md in sorted(glob.glob(os.path.join(d, "*", "SKILL.md"))):
             name, real = os.path.basename(os.path.dirname(skill_md)), os.path.realpath(os.path.dirname(skill_md))
+            paths = copies.setdefault(name, {})
+            if real in paths:
+                if agent not in paths[real]["agents"]:
+                    paths[real]["agents"].append(agent)
+                continue
             in_git = git_root(real) != real or os.path.exists(os.path.join(real, ".git"))
             if matches(exclude, name, real):
                 why = "matched by exclude in ~/.config/retro/config.json"
@@ -397,15 +447,46 @@ def skills(root, user=True):
                 why = "not in a git repository, so its owner is unknown"
             else:
                 why = None
-            info = {"path": shown(real), "editable": why is None}
+            info = {"path": shown(real), "agents": [agent], "editable": why is None}
             if why:
                 info["why"] = why
             else:
                 info["rule"] = "git" if include is None else "include"
                 if not in_git:
                     info["warning"] = "not in git: this edit cannot be undone with git"
-            out[name] = info
+            paths[real] = info
+    out = {}
+    for name, paths in copies.items():
+        if len(paths) == 1:
+            out[name] = next(iter(paths.values()))
+        else:
+            out[name] = {"copies": list(paths.values())}
     return out
+
+
+def skill_copy(proposal, inventory, meta=None):
+    """Match a proposal to a real installation, using the source session when checking evidence."""
+    name = proposal.get("skill")
+    found = inventory.get(name)
+    if not found:
+        return None, f"no skill named {name!r}"
+    copies = found.get("copies", [found])
+    if meta is not None:
+        copies = [c for c in copies if meta["agent"] in c["agents"]]
+        paths = meta.get("skill_paths", {}).get(name, set())
+        if len(paths) > 1:
+            return None, f"cannot identify which copy of {name!r} the session used"
+        if paths:
+            copies = [c for c in copies if os.path.join(os.path.expanduser(c["path"]), "SKILL.md") in paths]
+        if len(copies) != 1:
+            return None, f"cannot identify which copy of {name!r} the session used"
+    target = os.path.expanduser(proposal["target"])
+    for copy in copies:
+        if inside(target, os.path.expanduser(copy["path"])):
+            if not copy["editable"]:
+                return None, f"skill {name!r} is not editable: {copy['why']}"
+            return copy, None
+    return None, f"target is not inside skill {name!r} for this session"
 
 
 def shown(path):
@@ -488,9 +569,10 @@ def cmd_prepare(args):
             "last": meta["last"], "user_turns": user_turns, "skills_used": sorted(meta["skills"]),
             "interactive": not str(meta["entrypoint"] or "").startswith("sdk"),
             "trace": trace_path, "trace_chars": os.path.getsize(trace_path),
-            # Everything this session loaded: what {MEMORY_FILES} in the analysis prompt gets.
-            "memory_files": codex_memory_files(meta["project"]) if meta["agent"] == "codex" else
-            [*user["targets"], *user["context"], *own["targets"], *own["context"]],
+            # The project inventory also lists Codex-only files for planning edits.
+            "memory_files": codex_memory_files(meta["project"], meta["cwd"]) if meta["agent"] == "codex" else
+            [*user["targets"], *user["context"], *own["targets"],
+             *(p for p in own["context"] if os.path.basename(p) != "AGENTS.override.md")],
         })
     sessions.sort(key=lambda s: s["last"] or "")
     json.dump({"root": shown(root) if root else "all projects", "since": args.since, "out": out,
@@ -526,19 +608,28 @@ def once(claude, codex):
 def codex_global(home):
     """Codex reads only the first non-empty of these two."""
     override = os.path.join(home, "AGENTS.override.md")
-    return override if os.path.isfile(override) and os.path.getsize(override) else os.path.join(home, "AGENTS.md")
+    return override if read_text(override).strip() else os.path.join(home, "AGENTS.md")
 
 
-def codex_memory_files(root):
-    """What a Codex session in `root` loaded. It never reads CLAUDE.md, so grading it against
-    that file would call an unseen rule violated."""
-    home = codex_home()
-    agents = os.path.join(root, "AGENTS.override.md")
-    files = [codex_global(home), agents if os.path.isfile(agents) else os.path.join(root, "AGENTS.md")]
-    if os.path.isfile(files[0]):
-        with open(files[0], encoding="utf-8", errors="replace") as f:
-            if "AGENTS.local.md" in f.read():  # loaded only when the global file says so
-                files.append(os.path.join(root, "AGENTS.local.md"))
+def codex_project(directory):
+    # Unlike a global override, even an empty project override shadows its sibling.
+    override = os.path.join(directory, "AGENTS.override.md")
+    return override if os.path.isfile(override) else os.path.join(directory, "AGENTS.md")
+
+
+def codex_memory_files(root, cwd=None):
+    """Reconstruct the default Codex instruction chain down to the session's starting directory."""
+    root = os.path.realpath(root)
+    directory = os.path.realpath(cwd) if cwd and inside(cwd, root) else root
+    chain = []
+    while True:
+        chain.append(codex_project(directory))
+        if directory == root:
+            break
+        directory = os.path.dirname(directory)
+    files = [codex_global(codex_dir()), *reversed(chain)]
+    if "AGENTS.local.md" in read_text(files[0]):
+        files.append(os.path.join(root, "AGENTS.local.md"))
     return [shown(p) for p in files if os.path.isfile(p)]
 
 
@@ -557,6 +648,22 @@ def ignored(path):
     """False only when git would pick `path` up. Outside git there is nothing to commit."""
     return subprocess.run(["git", "-C", os.path.dirname(path), "check-ignore", "-q", path],
                           capture_output=True, timeout=10).returncode != 1
+
+
+def claude_instructions(directory):
+    return [directory / name for name in ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
+            if (directory / name).is_file()]
+
+
+def agents_instructions(directory):
+    return [directory / name for name in ("AGENTS.md", ".claude/AGENTS.md") if (directory / name).is_file()]
+
+
+def claude_uses_fallback(root):
+    home = Path.home().resolve()
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude").expanduser().resolve()
+    global_files = {home / ".claude/CLAUDE.md", config / "CLAUDE.md"}
+    return not any(path not in global_files for d in (root, *root.parents) for path in claude_instructions(d))
 
 
 def memory_files(root, user=True):
@@ -582,40 +689,67 @@ def memory_files(root, user=True):
         # only reads the shared ones. Codex does not load AGENTS.local.md by itself: SKILL.md
         # has the retro point its global file at it.
         local_mode = read_config().get("localMode", True)
-        suffix = ".local.md" if local_mode else ".md"
-        claude, agents = os.path.join(root, "CLAUDE" + suffix), os.path.join(root, "AGENTS" + suffix)
-        has_claude = bool(project_dirs())  # without Claude Code, no CLAUDE file is written
-        has_agents = not local_mode and os.path.isfile(agents)
-        if not has_claude or (has_agents and not os.path.isfile(claude)):
+        directory = Path(root)
+        shared_agents = agents_instructions(directory)
+        shared_claude = [str(p) for p in claude_instructions(directory) if p.name == "CLAUDE.md"]
+        claude_local = os.path.join(root, "CLAUDE.local.md")
+        claude_shared = next(iter(shared_claude), os.path.join(root, "CLAUDE.md"))
+        claude = claude_local if local_mode else claude_shared
+        agents = os.path.join(root, "AGENTS.local.md") if local_mode else codex_project(root)
+        has_claude = bool(project_dirs())
+        if not has_claude:
             write = [agents]
         else:
-            write = once(claude, agents) if has_agents or codex_home() else [claude]
-        shared = [os.path.join(root, n) for n in ("AGENTS.md", "CLAUDE.md")]
+            if not local_mode and shared_agents and claude_uses_fallback(directory):
+                claude = str(shared_agents[0])
+            has_codex = codex_home() or (not local_mode and os.path.isfile(agents))
+            write = once(claude, agents) if has_codex else [claude]
+        shared = [*map(str, shared_agents), *shared_claude]
         if not has_claude:
             targets += write
         elif local_mode:
             targets += [claude] if claude in write else [claude, *write]
         else:
-            targets += [*shared, os.path.join(root, "CLAUDE.local.md")]
+            targets += [*shared, claude_local]
         if local_mode:
             context += shared
-        context.append(os.path.join(root, "AGENTS.override.md"))  # Codex reads it over AGENTS.md
+        override = os.path.join(root, "AGENTS.override.md")
+        if override not in write:
+            context.append(override)
         context += sorted(glob.glob(os.path.join(root, ".claude", "rules", "*.md")))
         # Claude Code's per-project auto memory: its index loads into every session here.
         context.append(os.path.join(claude_dir, "projects", re.sub(r"[^A-Za-z0-9]", "-", root), "memory", "MEMORY.md"))
+        local_files = dict.fromkeys([*write, claude] if has_claude else write) if local_mode else ()
         out.update(local_mode=local_mode, write_to=[shown(p) for p in write],
-                   not_ignored=[shown(p) for p in write if local_mode and not ignored(p)])
+                   not_ignored=[shown(p) for p in local_files if not ignored(p)])
     return {"targets": [shown(p) for p in targets if os.path.isfile(p)],
             "context": [shown(p) for p in context if os.path.isfile(p)], **out}
 
 
 def cmd_files(args):
     root = git_root(args.root)
-    json.dump({**memory_files(root), "skills": skills(root)}, sys.stdout, indent=2)
+    json.dump({**memory_files(root), "codex_context": codex_memory_files(root, args.root),
+               "skills": skills(root)}, sys.stdout, indent=2)
     print()
 
 
-def target_blocked(p, project):
+def project_write_files(project, proposal):
+    files = memory_files(project, user=False)
+    write = [os.path.expanduser(f) for f in files["write_to"]]
+    # A Claude instruction file can add rules of its own alongside an import.
+    # Rewrite or remove only when it belongs to the active mode and was named as the target.
+    target = os.path.realpath(os.path.expanduser(proposal["target"]))
+    names = ("CLAUDE.local.md",) if files["local_mode"] else ("CLAUDE.md", ".claude/CLAUDE.md")
+    if proposal.get("kind") in ("rewrite", "remove") and target not in map(os.path.realpath, write):
+        for name in names:
+            claude = os.path.join(project, name)
+            if shown(claude) in files["targets"] and os.path.realpath(claude) == target:
+                write.append(claude)
+                break
+    return write
+
+
+def target_blocked(p, project, inventory=None):
     """Why a proposal may not write its target, or None. Deny by default: each scope has a
     fixed set of writable files, so no scope label can reach a file someone else owns."""
     scope, raw = p.get("scope"), p.get("target")
@@ -627,16 +761,9 @@ def target_blocked(p, project):
     elif scope == "project":
         if not project:
             return "project scope needs a project"
-        files = memory_files(project, user=False)
-        allowed = [os.path.expanduser(f) for f in (*files["targets"], *files["write_to"])]
+        allowed = project_write_files(project, p)
     elif scope == "skill":
-        inventory = skills(project)
-        found = inventory.get(p.get("skill"))
-        if not found:
-            return f"no skill named {p.get('skill')!r}"
-        if not found["editable"]:
-            return f"skill {p['skill']} is not editable: {found['why']}"
-        return None if inside(target, os.path.expanduser(found["path"])) else f"target is not inside skill {p['skill']!r}"
+        return skill_copy(p, inventory if inventory is not None else skills(project))[1]
     else:
         return "scope must be user, project, or skill"
     return None if target in {os.path.realpath(a) for a in allowed} else f"target is not a {scope} memory file"
@@ -645,25 +772,40 @@ def target_blocked(p, project):
 def run_gate(proposals, min_sessions):
     """One result per proposal, with the verified quotes behind it."""
     # Every agent's sessions, whatever --source `prepare` had: a quote must be found.
-    loaded = {session_id(p): READERS[agent](p) for agent, p in session_files() if not p.endswith(".zst")}
-    loaded = {sid: s for sid, s in loaded.items() if not s[1].get("internal")}
+    loaded = {}
+    for agent, path in session_files():
+        if path.endswith(".zst"):
+            continue
+        events, meta = READERS[agent](path)
+        if not meta.get("internal"):
+            meta["agent"] = agent
+            loaded[session_id(path)] = events, meta
     fam = families({sid: meta["links"] for sid, (_, meta) in loaded.items()})
-    # "current" is the session that loaded this skill most recently, not a cwd guess: the
-    # shell's cwd drifts, and another session may be running in the same directory.
-    running = [sid for sid, (_, meta) in loaded.items() if meta["self"]]
-    # Codex names the running thread, so two retros at once cannot be mixed up there.
-    thread = os.environ.get("CODEX_THREAD_ID")
-    running = [sid for sid in running if thread and loaded[sid][1].get("thread") == thread] or running
-    current = max(running, key=lambda sid: loaded[sid][1]["last"] or "") if running else None
-    if current is None and any(ev.get("session") == "current" for p in proposals for ev in p.get("evidence", [])):
-        raise SystemExit("gate: no session has loaded the retro skill, so 'current' cannot be resolved")
+    current = None
+    if any(ev.get("session") == "current" for p in proposals for ev in p.get("evidence", [])):
+        thread = os.environ.get("CODEX_THREAD_ID")
+        claude = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        if thread and claude:
+            raise SystemExit("gate: ambiguous current session. Run with only the invoking agent's session ID.")
+        running = []
+        for sid, (_, meta) in loaded.items():
+            if not meta["self"]:
+                continue
+            if meta["agent"] == "codex" and thread and meta["thread"] == thread:
+                running.append(sid)
+            if meta["agent"] == "claude" and claude and sid == claude:
+                running.append(sid)
+        if len(running) != 1:
+            raise SystemExit("gate: cannot verify the current session. Check the host session id and saved transcript.")
+        current = running[0]
     results = []
     for p in proposals:
         verified, rejected, quotes = set(), [], []
         harmful = set()
         # A project lesson must come from that project's own sessions.
         project = p.get("project") and git_root(os.path.expanduser(p["project"]))
-        blocked = target_blocked(p, project)
+        inventory = skills(project) if p.get("scope") == "skill" else None
+        blocked = target_blocked(p, project, inventory)
         for ev in p.get("evidence", []):
             sid, quote = ev.get("session", ""), re.sub(r"\s+", " ", ev.get("quote", "")).strip()
             sid = current if sid == "current" else sid
@@ -679,8 +821,13 @@ def run_gate(proposals, min_sessions):
             elif "⟦retro:" in quote or quote not in text:
                 rejected.append({"session": sid, "quote": quote, "why": "quote not in session"})
             else:
+                if inventory is not None and not blocked:
+                    _, reason = skill_copy(p, inventory, loaded[sid][1])
+                    if reason:
+                        rejected.append({"session": sid, "quote": quote, "why": reason})
+                        continue
                 verified.add(fam[sid])
-                said = {"tool_result" if role == "tool_error" else role
+                said = {"tool_result" if role in ("tool_error", "tool_evidence") else role
                         for role, t in loaded[sid][0] if quote in re.sub(r"\s+", " ", t)}
                 who = next((r for r in ("user", "assistant", "tool_result") if r in said), None)
                 quotes.append({"date": (loaded[sid][1]["first"] or "")[:10], "quote": quote, "who": who})
@@ -717,6 +864,57 @@ def read_text(path):
         return ""
 
 
+def fallback_conflict(root):
+    """A fallback instruction file that a root import cannot preserve in place."""
+    for parent in root.parents:
+        for path in agents_instructions(parent):
+            return str(path)
+    errors = []
+    for directory, subdirs, files in os.walk(root, onerror=errors.append):
+        directory = Path(directory)
+        if directory != root and (".git" in files or ".git" in subdirs):
+            subdirs.clear()
+            continue
+        if ".git" in subdirs:
+            subdirs.remove(".git")
+        if "node_modules" in subdirs and ignored(str(directory / "node_modules")):
+            subdirs.remove("node_modules")
+        if directory == root or ("AGENTS.md" not in files and ".claude" not in subdirs):
+            continue
+        for path in agents_instructions(directory):
+            if not claude_instructions(directory):
+                return str(path)
+    if errors:
+        return errors[0].filename
+    return None
+
+
+def wire_project_instructions(edits, project):
+    """Include the imports and pointers that let both agents see the planned changes."""
+    changes = list(edits)
+    for edit in edits:
+        path = os.path.expanduser(edit["file"])
+        if not edit["new"]:
+            continue
+        if os.path.basename(path) == "AGENTS.local.md":
+            pointer = codex_global(codex_dir())
+            if "AGENTS.local.md" not in read_text(pointer):
+                changes.append({"file": pointer, "old": "", "new": POINTER, "note": "So Codex reads the local file"})
+        if os.path.basename(path) not in ("CLAUDE.md", "CLAUDE.local.md") or os.path.exists(path):
+            continue
+        root = Path(project)
+        if not claude_uses_fallback(root):
+            continue
+        conflict = fallback_conflict(root)
+        if conflict:
+            return None, f"creating {os.path.basename(path)} could hide Claude instructions at {shown(conflict)}"
+        for existing in agents_instructions(root):
+            import_path = os.path.relpath(existing, os.path.dirname(path))
+            changes.append({"file": path, "old": "", "new": "@./" + import_path,
+                            "note": "Keep Claude Code reading the existing project instructions"})
+    return changes, None
+
+
 def planned_changes(p, project):
     """(changes, None): every file accepting `p` edits, or (None, why) when it cannot be done
     as written. `p` has passed the gate, so its scope and target are allowed."""
@@ -733,11 +931,12 @@ def planned_changes(p, project):
     if scope == "user":
         files = user_files()
     elif scope == "project":
-        files = [os.path.expanduser(f) for f in memory_files(project, user=False)["write_to"]]
+        files = project_write_files(project, p)
     else:
         files = [target]
-    if target not in [os.path.realpath(f) for f in files]:  # another file the scope allows
-        files = [target] if kind == "add" else [*files, target]
+    if target not in [os.path.realpath(f) for f in files]:
+        return None, "the active instruction file changed during review"
+
     def said(text):  # `new` is there already; `old` may be part of it, when a rewrite extends a line
         return bool(new) and new in (text if old in new else text.replace(old, ""))
 
@@ -747,10 +946,8 @@ def planned_changes(p, project):
         return None, ("every file already says it" if any(map(said, texts.values()))
                       else "old text is not in the file(s) it would change")
     changes = [{"file": f, "old": old, "new": new} for f in files]
-    if kind != "remove" and any(os.path.basename(f) == "AGENTS.local.md" for f in files):
-        pointer = codex_global(codex_dir())
-        if "AGENTS.local.md" not in read_text(pointer):
-            changes.append({"file": pointer, "old": "", "new": POINTER, "note": "Also added, so Codex reads that file"})
+    if scope == "project":
+        return wire_project_instructions(changes, project)
     return changes, None
 
 
@@ -763,7 +960,7 @@ def described(change, p, project):
             flags.append("committed, so others will see it")
         elif not ignored(path):
             flags.append("git does not ignore it yet; it will be kept out of commits")
-    return {**change, "file": shown(path), "flags": flags}
+    return {**change, "file": shown(os.path.realpath(path)), "flags": flags}
 
 
 def review_items(data, min_sessions):
@@ -782,7 +979,10 @@ def review_items(data, min_sessions):
             held.append({"id": p.get("id"), "heading": heading, "why": p["why"],
                          "text": p.get("text") or p.get("old") or "", "reason": blocked})
             continue
-        warning = p.get("scope") == "skill" and skills(project)[p["skill"]].get("warning")
+        warning = None
+        if p.get("scope") == "skill":
+            copy, reason = skill_copy(p, skills(project))
+            warning = copy.get("warning") if copy else reason
         seen = len(r["verified_sessions"])
         items.append({
             "id": p.get("id"), "heading": heading, "why": p["why"],
@@ -796,17 +996,24 @@ def review_items(data, min_sessions):
     return items, held
 
 
-def project_only(item, proposal):
-    """True when the item and every suggested edit stay inside one project, so `autoApplyProjectEdits`
+def project_only(edits, proposal):
+    """True when the proposal and every edit stay inside one project, so `autoApplyProjectEdits`
     may decide it. A file the user's agents load everywhere is never a project file."""
     root = proposal.get("project") and git_root(os.path.expanduser(proposal["project"]))
     if proposal.get("scope") not in ("project", "skill") or not root:
         return False
-    paths = [os.path.expanduser(c["file"]) for c in item["edits"][item["suggest"]]]
+    paths = [os.path.expanduser(c["file"]) for c in edits]
     homes = [os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude", codex_dir(), "~/.agents"]
     everywhere = {os.path.realpath(f) for f in user_files()}
     return all(inside(p, root) and os.path.realpath(p) not in everywhere
                and not any(inside(p, os.path.expanduser(h)) for h in homes) for p in paths)
+
+
+class LoopbackServer(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer's reverse DNS lookup can stall even for the numeric loopback address.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
 
 
 def serve_review(page, stem, timeout, open_browser):  # -> (choices, notes)
@@ -866,7 +1073,7 @@ def serve_review(page, stem, timeout, open_browser):  # -> (choices, notes)
             threading.Thread(target=server.shutdown).start()
 
     try:
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server = LoopbackServer(("127.0.0.1", 0), Handler)
     except OSError as e:
         raise SystemExit(f"review: cannot serve on 127.0.0.1 ({e}); run it outside the sandbox, or review in chat")
     host = f"127.0.0.1:{server.server_address[1]}"
@@ -892,13 +1099,22 @@ def cmd_review(args):
         data = json.load(f)
     stem = os.path.splitext(os.path.abspath(args.items))[0]
     decisions = stem + ".decisions.json"
-    for stale in (decisions, stem + ".url"):  # an earlier run's answers must never be applied again
-        if os.path.exists(stale):
-            os.remove(stale)
+    if not args.plan:
+        for stale in (decisions, stem + ".url"):  # an earlier run's answers must never be applied again
+            if os.path.exists(stale):
+                os.remove(stale)
     items, held = review_items(data, args.min_sessions)
     proposals = {p.get("id"): p for p in data.get("proposals") or []}
+    def edit_key(edit):
+        return (os.path.expanduser(edit["file"]), edit["old"], edit["new"])
+
+    reviewed = {i["id"]: {edit_key(c) for c in i["edits"][i["suggest"]]} for i in items}
     auto = {i["id"]: i["suggest"] for i in items
-            if read_config().get("autoApplyProjectEdits", True) and project_only(i, proposals[i["id"]])}
+            if read_config().get("autoApplyProjectEdits", True)
+            and project_only(i["edits"][i["suggest"]], proposals[i["id"]])}
+    if args.plan:
+        print(json.dumps({"items": items, "held": held, "auto": list(auto)}, indent=2, ensure_ascii=False))
+        return
     asked = [i for i in items if i["id"] not in auto]
     page = {"title": data.get("title") or "retro", "items": asked, "held": held}
     choices, notes = serve_review(page, stem, args.timeout, not args.no_open) if asked else ({}, {})
@@ -907,6 +1123,7 @@ def cmd_review(args):
               DISCUSS: [i["id"] for i in items if choices[i["id"]] == DISCUSS],
               # The user's own words, typed on the page: a question to answer or an instruction to follow.
               "notes": notes}
+    included = set()
     for i in items:
         choice = choices[i["id"]]
         if choice in (i["default"], DISCUSS):
@@ -914,12 +1131,28 @@ def cmd_review(args):
         # The page may have waited for hours, and another retro may have written meanwhile:
         # plan again from the files as they are now.
         p = proposals[i["id"]]
-        changes, why = planned_changes(p, p.get("project") and git_root(os.path.expanduser(p["project"])))
+        project = p.get("project") and git_root(os.path.expanduser(p["project"]))
+        why = target_blocked(p, project)
+        if not why:
+            changes, why = planned_changes(p, project)
         if why:
             result["held"].append({"id": i["id"], "reason": why})
-        else:
-            result["changes"][i["id"]] = [{"file": shown(os.path.expanduser(c["file"])), "old": c["old"], "new": c["new"]}
-                                          for c in changes]
+            continue
+        changes = [{**c, "file": os.path.realpath(c["file"])} for c in changes]
+        if any(edit_key(c) not in reviewed[i["id"]] for c in changes):
+            why = "the target files or required instructions changed during review"
+        elif i["id"] in auto and not project_only(changes, p):
+            why = "the proposal now needs explicit review"
+        if why:
+            result["held"].append({"id": i["id"], "reason": why})
+            continue
+        selected = []
+        for change in changes:
+            key = edit_key(change)
+            if key not in included:
+                selected.append({"file": shown(change["file"]), "old": change["old"], "new": change["new"]})
+                included.add(key)
+        result["changes"][i["id"]] = selected
     with open(decisions, "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2, ensure_ascii=False)
     json.dump(result, sys.stdout, indent=2, ensure_ascii=False)
@@ -943,6 +1176,7 @@ def main():
     r.add_argument("--min-sessions", type=int, default=2)
     r.add_argument("--timeout", type=int, default=86400, help="seconds to wait for a submit")
     r.add_argument("--no-open", action="store_true", help="do not open a browser")
+    r.add_argument("--plan", action="store_true", help="print the review plan for chat without accepting or saving decisions")
     m = sub.add_parser("files", help="list target and read-only context memory files")
     m.add_argument("--root", required=True)
     args = ap.parse_args()

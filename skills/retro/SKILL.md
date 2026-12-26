@@ -9,14 +9,14 @@ disable-model-invocation: true
 A retro reads past sessions as evidence and proposes a few edits to the memory files, each
 backed by verbatim quotes. You judge what the sessions show; `scripts/retro.py` does the
 counting, so a proposal reaches the user only after the script has found its quotes in the
-raw sessions. Run the script as `python3 <this skill's base directory>/scripts/retro.py`.
+raw sessions. Run the script as `python3 '<absolute skill directory>/scripts/retro.py'`.
 
 This skill runs in Claude Code and in Codex. In Codex, read `$retro` wherever this file says
 `/retro`. When the sandbox blocks a write, ask for approval for that write.
 
 **Root** means the repository this session works in: `git rev-parse --show-toplevel` from
-the session's starting directory, or that directory itself outside git. Pass it as `--root`
-wherever the script takes it.
+the session's starting directory, or that directory itself outside git. For batch runs,
+pass it as `--root`. For the current session, pass the starting directory to `files`.
 
 ## Modes
 
@@ -37,7 +37,7 @@ lessons are still written for every installed agent.
 A lesson's `scope` picks where it lands:
 
 - **`user` scope**: every file in `user_write_to`, the global instruction file of each
-  installed agent (Claude Code's `CLAUDE.md`, Codex's `AGENTS.md`). Without Claude Code, or
+  installed agent (Claude Code's `CLAUDE.md`, Codex's active `AGENTS.override.md` or `AGENTS.md`). Without Claude Code, or
   when neither agent is found, the lists hold only `AGENTS` files. An `add` goes into each
   one that does not already say it; a `rewrite` or `remove` changes each one that holds the
   line. Set `target` to one of them.
@@ -50,7 +50,15 @@ A lesson's `scope` picks where it lands:
     `AGENTS.local.md` for Codex). `CLAUDE.md` and `AGENTS.md` are shared, so they are only
     read: a `violated` line there becomes an `add` of sharper wording to `write_to`, and a
     `harmful` one is reported as a note.
-  - false: the project's shared `CLAUDE.md` and `AGENTS.md`, which get committed.
+  - false: the shared project files in `write_to`. An existing
+    `.claude/CLAUDE.md` can be the Claude destination. For Codex an existing
+    `AGENTS.override.md` takes precedence over its sibling `AGENTS.md`.
+  - A `rewrite` or `remove` may also target an existing rule directly in the
+    Claude instruction file for the chosen mode, even when it imports the
+    Codex destination and is omitted from `write_to`.
+- When creating a Claude instruction file would hide the project's fallback
+  instructions, keep the imports planned by the script. A proposal is held if
+  creation could hide nested or ancestor instructions that need their own scope.
 - Codex loads `AGENTS.local.md` only when told to. When a proposal writes one and Codex's
   global file does not mention it, the review page adds the line that does to that
   proposal's changes.
@@ -59,10 +67,12 @@ A lesson's `scope` picks where it lands:
   and each project), when the skill is `editable`. `path` is the real path, so the edit
   lands in the skill's own files. The script marks a skill editable only when it
   finds proof the user owns it; for any other skill, report the lesson as a note naming
-  the skill and its `why`.
+  the skill and its `why`. When a name has `copies`, match each session's `source` to
+  the copy's `agents` and use its own `path` and `editable`. Cluster by real path.
+  If the copy is ambiguous, hold the finding.
 
 Every other memory file is **context**: rules files, Claude Code's auto memory, and
-anything under `~/.agents/` or plugins. Read it so a lesson it already states is dropped,
+installed third-party skills and plugins. Read it so a lesson it already states is dropped,
 and leave it unchanged.
 
 ## Batch steps
@@ -92,7 +102,7 @@ and leave it unchanged.
    - `scope`: `user`, `project`, or `skill`.
    - `target`: the file from **Targets**.
    - `project`: the project path, for `project` scope and for a skill under a project's
-     `.claude/skills`.
+     `.claude/skills` or `.agents/skills`.
    - `skill`: the skill name, for `skill` scope only.
    - `text`: the exact line or lines, one rule per line, written the way the target file
      already writes.
@@ -108,8 +118,8 @@ and leave it unchanged.
    `retro.py gate <that file> --min-sessions 2`. The script rejects a quote it cannot find,
    evidence for a `project` proposal from another project's session, evidence for a
    `skill` proposal from a session that never used the skill, and any target outside its
-   scope's files: the `user_write_to` files, the project's `write_to` files, or an editable
-   skill's folder. A proposal with `"pass": false` is held: list it with the
+   scope's files: the `user_write_to` files, the allowed project instruction files
+   above, or an editable skill's folder. A proposal with `"pass": false` is held: list it with the
    script's reason and leave it out of the review. Done when every proposal shown to the
    user has `"pass": true`.
    **Project edits are automatic.** `review` decides by itself every item that stays inside one
@@ -137,17 +147,22 @@ and leave it unchanged.
    they answer in chat while the page is still open, stop the command and use that answer.
 
    When the page cannot be used (no browser, a remote machine, the port refused, or the
-   wait timed out), review in chat instead: show each passing proposal's files, diff and
-   one or two quotes, and ask for the ids to accept. Every id not named is rejected. Unless
-   `autoApplyProjectEdits` is off, apply the project-only ones without asking.
-7. **Apply.** The output of a `review` that exited 0 (also `proposals.decisions.json`) is
+   wait timed out), rerun the same review command with `--plan`. It prints `items`,
+   `held` and `auto` without opening a page or accepting anything. Show the planned
+   files, diff and one or two quotes for each item outside `auto`, and ask for the ids
+   to accept. Every other id outside `auto` is rejected. Run `--plan` again before
+   applying. Use only changes whose resolved file, old text and new text were in the
+   original plan, and hold any auto item that now needs approval. Keep the planned
+   imports and global pointers together with their proposal.
+7. **Apply.** For page review, the output of a `review` that exited 0 (also `proposals.decisions.json`) is
    the answer: the user's Submit on the page, plus the `auto` ids. It holds `changes` for the
    accepted ids only, planned from the files as they were at Submit, and `held` with each reason,
    including accepted ones the files already covered by then. Make exactly those edits,
    without asking again in chat. Read each file just before you edit it, since another
    retro may have written since: leave out an `add` the file already says, and report a
-   `rewrite` or `remove` whose `old` is gone. Resolve any existing instruction-file
-   symlink before editing. In each `file`, replace `old` with `new`; an
+   `rewrite` or `remove` whose `old` is gone. The plan names the resolved file.
+   If that path now resolves somewhere else, hold the change for a new review.
+   In each `file`, replace `old` with `new`. An
    empty `old` adds `new` where the file keeps such rules, creating the file when missing.
    They are the routing decision: write them directly, with no other memory skill in
    between. Before writing a file in a project's `not_ignored`, add its name to the file
@@ -167,14 +182,17 @@ and leave it unchanged.
 
 The batch steps with four changes:
 
-- **Prepare** becomes `retro.py files --root <root>`; its `write_to` lists the project
-  targets, `user_write_to` the user targets, its `targets` and `context` are the memory
-  files, and its `skills` are the skills.
+- **Prepare** becomes `retro.py files --root '<session starting directory>'`.
+  The script resolves the repository root. In Codex read `codex_context` for the
+  instructions that apply down to the starting directory. Use the project routing
+  rules above, `user_write_to` for user targets and `skills` for the skill inventory.
 - **Analyze**: grade this conversation yourself against
   [`references/analyze.md`](references/analyze.md), quoting only what was said before
   `/retro` was typed, with `current` as the session id.
 - **Gate** runs with `--min-sessions 1`, with `proposals.json` in a new temporary
-  directory. The script resolves `current` to the session that loaded this skill.
+  directory. Run the script from this session's shell with its original
+  `CODEX_THREAD_ID` or `CLAUDE_CODE_SESSION_ID`. If the transcript cannot be
+  verified, report that and stop. Never substitute a different thread.
 - **Review** takes `--min-sessions 1` too, which marks every proposal "single session",
   since one session cannot show that a lesson recurs.
 
