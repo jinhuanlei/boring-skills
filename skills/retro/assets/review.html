@@ -146,11 +146,7 @@ function labelFor(choice, item) {
   if (choice === "discuss") return "Talk it over in chat first";
   const first = (item.edits.accept || [])[0] || {};
   if (choice === "accept") return !first.old ? "Add this rule" : first.new ? "Use the new wording" : "Delete the rule";
-  if (choice === "reject") return !first.old ? "Don’t add it" : "Leave it as it is";
-  const global = /global\.md$/.test(item.file || "");
-  return {keep: "Keep as is", rewrite: "Reword it", delete: "Delete it",
-    move: global ? "Move to one project’s list" : "Move to the list for every project",
-    promote: "Move into your instruction files", "on-demand": "Move to its own file, read only when needed"}[choice] || choice;
+  return !first.old ? "Don’t add it" : "Leave it as it is";
 }
 
 function effect(edits, choice) {
@@ -226,9 +222,7 @@ function preview(item, picked) {
   const shown = picked || item.suggest || item.default;
   const edits = item.edits[shown] || [];
   if (edits.length) return [el("p", {class: "head"}, picked ? "What this changes" : "Suggested change"), editBlocks(edits)];
-  if (!item.file) return el("p", {class: "head"}, "Nothing is written. Your files stay as they are.");
-  return [el("p", {class: "head"}, picked ? "Stays as it is" : "The rule as saved"),
-    el("div", {class: "edit"}, where([{file: item.file}]), el("div", {class: "side same"}, el("p", {class: "text"}, trim(item.text))))];
+  return el("p", {class: "head"}, "Nothing is written. Your files stay as they are.");
 }
 
 function quoted(quotes) {
@@ -242,7 +236,7 @@ function quoted(quotes) {
 
 const ruleOf = item => {
   const first = (item.edits.accept || [])[0];
-  return trim(first ? first.new || first.old : item.text).replace(/^\s*[-*]\s+(\[[\d-]+\]\s+(\([^)]*\)\s+)?)?/, "")
+  return trim(first.new || first.old).replace(/^\s*[-*]\s+/, "")
     .replace(/\s+/g, " ");
 };
 
@@ -250,8 +244,6 @@ async function main() {
   const reply = await fetch("data");
   if (!reply.ok) throw new Error(reply.status);
   const {title, items, held} = await reply.json();
-  const proposals = items.every(item => item.choices.includes("accept"));
-  const noun = proposals ? "Change" : "Rule";
   const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
   // The suggestion starts selected, so agreeing with it is just Enter.
   const answers = Object.fromEntries(items.map(item => [item.id, item.suggest || item.default])), notes = {};
@@ -261,10 +253,9 @@ async function main() {
   let step = 0, sent = false, touched = false;
 
   $("title").textContent = document.title = title;
-  $("ask").textContent = !proposals ? "Check the rules your agent has saved"
-    : items.length === 1 ? "Should your agent remember this?" : "Should your agent remember these?";
-  $("summary").textContent = `${plural(items.length, noun.toLowerCase())}, one at a time.`
-    + (proposals ? " A rule you add is read by your agent in every new session." : "")
+  $("ask").textContent = items.length === 1 ? "Should your agent remember this?" : "Should your agent remember these?";
+  $("summary").textContent = `${plural(items.length, "change")}, one at a time.`
+    + " A rule you add is read by your agent in every new session."
     + " The suggested choice is already selected. Nothing is written until you finish on the last step."
     + " Keys: ← → to move, 1-9 to choose, Enter for next or finish.";
 
@@ -295,7 +286,7 @@ async function main() {
     });
     show();
     return el("section", {class: "card"},
-      el("p", {class: "small mute"}, [`${noun} ${n} of ${items.length}`, item.heading, ...(item.badges || [])].filter(Boolean).join(" · ")),
+      el("p", {class: "small mute"}, [`Change ${n} of ${items.length}`, item.heading, ...(item.badges || [])].filter(Boolean).join(" · ")),
       el("h2", {tabindex: "-1"}, item.why || ruleOf(item)),
       (item.warnings || []).map(text => el("p", {class: "small warn"}, text)),
       quoted(item.quotes || []),
@@ -314,7 +305,7 @@ async function main() {
 
   function line(item) {
     const n = items.indexOf(item);
-    const jump = el("button", {type: "button", class: "link"}, `${noun} ${n + 1}: `,
+    const jump = el("button", {type: "button", class: "link"}, `Change ${n + 1}: `,
       labelFor(chosen(item), item));
     jump.onclick = () => go(n);
     const asked = chosen(item) === "discuss" && (notes[item.id] || "").trim();
@@ -357,7 +348,7 @@ async function main() {
       if (!item) return;
       pill.dataset.state = chosen(item) === "discuss" ? "talk"
         : chosen(item) !== item.default ? "changed" : "same";
-      pill.setAttribute("aria-label", `${noun} ${k + 1}: ${labelFor(chosen(item), item)}`);
+      pill.setAttribute("aria-label", `Change ${k + 1}: ${labelFor(chosen(item), item)}`);
     });
     $("back").style.visibility = step ? "visible" : "hidden";
     $("status").textContent = last ? "" : `${step + 1} of ${items.length}`;

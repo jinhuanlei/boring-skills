@@ -1,6 +1,6 @@
 ---
 name: retro
-description: Retrospective over Claude Code and Codex sessions (this one, or a batch from the last N days) that proposes small, quote-backed edits to the project and user memory files and to skills the user owns. A batch ends with a review of the auto-learnings entries. Type /retro or /retro batch in Claude Code, $retro or $retro batch in Codex.
+description: Retrospective over Claude Code and Codex sessions (this one, or a batch from the last N days) that proposes small, quote-backed edits to the project and user memory files and to skills the user owns. Type /retro or /retro batch in Claude Code, $retro or $retro batch in Codex.
 disable-model-invocation: true
 ---
 
@@ -70,10 +70,6 @@ Every other memory file is **context**: rules files, Claude Code's auto memory, 
 installed third-party skills and plugins. Read it so a lesson it already states is dropped,
 and leave it unchanged.
 
-The auto-learnings stores (`~/.learnings/global.md`, `.learnings/project.md`) are context
-too: no proposal writes them, and only step 8 changes them. A finding about one of their
-entries is dropped; step 8 reviews the entries as they are.
-
 ## Batch steps
 
 1. **Prepare.** Run `retro.py prepare --root <root> --since <span>` (or
@@ -122,7 +118,7 @@ entries is dropped; step 8 reviews the entries as they are.
    script's reason and leave it out of the review. Done when every proposal shown to the
    user has `"pass": true`.
    **Project edits are automatic.** `review` decides by itself every item that stays inside one
-   project (`project` proposals, project skills, `.learnings/project.md` entries): it takes the
+   project (`project` proposals, project skills): it takes the
    suggestion, lists the id in `auto`, and leaves it off the page. The page asks only about
    user-level files (and anything outside the project). With nothing to ask, it opens no page
    and exits at once. `"autoApplyProjectEdits": false` in `~/.config/retro/config.json` puts everything
@@ -173,46 +169,10 @@ entries is dropped; step 8 reviews the entries as they are.
    Otherwise say what the sessions show and your honest read of whether it will recur or
    was a one-off, then ask whether to write it, reword it, or drop it. Write only what the
    note or the chat clearly asks for.
-8. **Review learnings.** Run this last, also when no proposal passed. Take every
-   `.learnings/` file in the manifest's `context` lists (`user` and each project), and
-   skip the step when none of them holds an entry. Invoke the `auto-learnings` skill with
-   `review my learnings` and run its review over those files, each project's from that
-   project's folder. Its report goes on the review page in place of the chat table: write
-   `<manifest out>/learnings.json` as `{"title": "Learnings review", "entries": [...]}`,
-   one entry per learning, every one of them, in store order:
-
-   ```json
-   {"id": "L1", "heading": "Saved for every project", "file": "~/.learnings/global.md",
-    "text": "<the entry exactly as in the file>", "why": "<what the check found>",
-    "warnings": ["<that a target is committed to git, when it is>"],
-    "edits": {"keep": [],
-              "rewrite": [{"file": "~/.learnings/global.md", "old": "<the entry>", "new": "<the entry reworded>"}],
-              "delete": [{"file": "~/.learnings/global.md", "old": "<the entry>\n", "new": ""}]},
-    "default": "keep", "suggest": "rewrite"}
-   ```
-
-   `edits` holds each choice you offer with the exact edits it makes, so the page shows
-   the file and its text before and after: `keep` (always, no edits), `rewrite` (only with
-   wording you stand behind), `move` (to the other store), `promote` (a global entry into
-   every `user_write_to` file, a project entry into that project's `write_to` files),
-   `on-demand` (a detail file, and a one-line pointer in place of the entry), and
-   `delete`. A move is one edit removing the entry and one adding it in the target's own
-   format. Copy `old` exactly from the file, with the entry's last newline when it goes;
-   the script refuses text the file does not have. `why` follows a proposal's plain-words
-   rule and holds only the reason: the new wording lives in the edit. `suggest` is the
-   choice the check supports, `keep` when it found nothing.
-
-   Run `retro.py review` on that file and wait as in step 6. Its output holds `changes`
-   for each entry the user changed, checked again against the files at Submit, and
-   `held` for those the files no longer fit. Apply exactly those edits as in step 7,
-   without asking again, keep project files out of git as in step 7, then record the
-   check as the auto-learnings review says. The user approved these entries when they
-   were saved, so they need no session quotes and no gate. When the skill is not
-   installed, name the files and stop. Entries in `discuss` go to chat as in step 7.
 
 ## Current-session steps
 
-The batch steps with five changes:
+The batch steps with four changes:
 
 - **Prepare** becomes `retro.py files --root '<session starting directory>'`.
   The script resolves the repository root. In Codex read `codex_context` for the
@@ -227,11 +187,9 @@ The batch steps with five changes:
   verified, report that and stop. Never substitute a different thread.
 - **Review** takes `--min-sessions 1` too, which marks every proposal "single session",
   since one session cannot show that a lesson recurs.
-- **Review learnings** is skipped: step 8 belongs to the batch.
 
 ## Limits
 
 - At most 5 proposals per run: a retro is a small step, and the next retro sees the result.
-  The learnings review is not counted.
 - When a target is over 20 KB, prefer `rewrite` and `remove` to `add`.
 - Rejections are not remembered: a rejected lesson may be proposed again by a later retro.
