@@ -2,7 +2,7 @@
 
 A personal collection of agent skills I use across my own coding sessions. Each skill lives under `skills/<name>/` and installs via the `skills` CLI into any agent that discovers skills there.
 
-Works with Claude Code, opencode, Cursor, and any agent that reads `AGENTS.md` or `CLAUDE.md`.
+These skills support Claude Code and Codex.
 
 ---
 
@@ -19,19 +19,19 @@ Works with Claude Code, opencode, Cursor, and any agent that reads `AGENTS.md` o
 
 ## Install
 
-Install with [`skills`](https://www.npmjs.com/package/skills) — no clone, no manual symlinking:
+Install independent copies for Claude Code and Codex with [`skills`](https://www.npmjs.com/package/skills).
 
 ```sh
 # install specific skills globally
-npx skills add jinhuanlei/boring-skills -g -s retro,save-rule
+npx skills add jinhuanlei/boring-skills -g --copy -a claude-code codex -s retro save-rule tidy-skills
 
 # install everything globally
-npx skills add jinhuanlei/boring-skills -g --all
+npx skills add jinhuanlei/boring-skills -g --copy -a claude-code codex -s '*'
 ```
 
 Drop `-g` to install into the current project instead. Use `npx skills add jinhuanlei/boring-skills -l` to list available skills without installing.
 
-Some skills need one-time setup after installing — check the individual guide.
+Use `/retro` and `/no-comments` in Claude Code or `$retro` and `$no-comments` in Codex. Both agents can load `tidy-skills` automatically.
 
 ---
 
