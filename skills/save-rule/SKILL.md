@@ -1,10 +1,10 @@
 ---
-name: remember
-description: Save one rule or fact now to the right instruction file, user, project, or project local, and report the path. Type /remember [user|project|local] <text> in Claude Code, $remember in Codex.
+name: save-rule
+description: Save one rule or fact now to the right instruction file, user, project, or project local, and report the path. Type /save-rule [user|project|local] <text> in Claude Code, $save-rule in Codex.
 disable-model-invocation: true
 ---
 
-# Remember
+# Save Rule
 
 Write one rule to an instruction file that later sessions load. The invocation is the approval: pick the level, write, then report. With no text, use the last rule the user stated in this conversation, and ask if there is none.
 

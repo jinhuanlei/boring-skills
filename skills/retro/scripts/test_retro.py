@@ -219,7 +219,7 @@ def test_user_lessons_reach_every_installed_agent(tmp):
     os.symlink(agents_local, claude_local)
     assert names("write_to") == ["AGENTS.local.md"] and names("targets") == ["CLAUDE.local.md", "AGENTS.local.md"]
     os.remove(claude_local)
-    open(claude_local, "w").write("@AGENTS.md\n@AGENTS.local.md\n")  # what the remember skill leaves
+    open(claude_local, "w").write("@AGENTS.md\n@AGENTS.local.md\n")  # what the save-rule skill leaves
     assert names("write_to") == ["AGENTS.local.md"], "Claude already gets it through the import"
     del os.environ["CODEX_HOME"]
 
