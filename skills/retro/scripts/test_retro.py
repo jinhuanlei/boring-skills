@@ -430,6 +430,12 @@ def test_review_holds_changed_plan(tmp):
     user = {**plan, "id": "user", "scope": "user", "target": str(global_rule), "text": "- another lesson"}
     proposals = home / "proposals.json"
     proposals.write_text(json.dumps({"proposals": [plan, user]}))
+    preview = subprocess.run([sys.executable, os.path.join(HERE, "retro.py"), "review", str(proposals), "--plan"],
+                             env=env, capture_output=True, text=True, check=True, timeout=10)
+    unapproved = json.loads(preview.stdout)
+    assert unapproved["auto"] == ["project"] and len(unapproved["items"]) == 2
+    assert any(c["new"] == "@./AGENTS.md" for c in unapproved["items"][0]["edits"]["accept"])
+    assert not (home / "proposals.decisions.json").exists() and not (home / "proposals.url").exists()
     for redirect in (False, True):
         local.write_text("@./AGENTS.md\n")
         proc, url = start_review(str(proposals), env)
@@ -671,6 +677,43 @@ def test_project_instruction_routing(tmp):
     del os.environ["CODEX_HOME"]
 
 
+def test_global_claude_file_does_not_disable_project_fallback(tmp):
+    home = Path(tmp).resolve()
+    repo, codex, claude = home / "repo", home / "codex", home / ".claude"
+    os.environ.update(HOME=str(home), CODEX_HOME=str(codex))
+    os.environ.pop("CLAUDE_CONFIG_DIR", None)
+    (claude / "projects").mkdir(parents=True)
+    (claude / "CLAUDE.md").write_text("- global rules\n")
+    codex.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "AGENTS.md").write_text("- shared rules\n")
+    local = repo / "CLAUDE.local.md"
+    proposal = {"kind": "add", "scope": "project", "target": str(local), "text": "- run make test"}
+
+    changes, error = retro.planned_changes(proposal, str(repo))
+    assert error is None and any(c["new"] == "@./AGENTS.md" for c in changes), (changes, error)
+    nested = repo / "package"
+    nested.mkdir()
+    (nested / "AGENTS.md").write_text("- nested rules\n")
+    assert retro.planned_changes(proposal, str(repo))[0] is None
+    (nested / "AGENTS.md").unlink()
+
+    dependencies = repo / "node_modules/acme"
+    dependencies.mkdir(parents=True)
+    (dependencies / "AGENTS.md").write_text("- third-party rules\n")
+    (repo / ".git/info/exclude").write_text("/node_modules/\n")
+    checkout = repo / ".claude/worktrees/fixture"
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+    (checkout / "AGENTS.md").write_text("- independent checkout rules\n")
+    assert retro.planned_changes(proposal, str(repo))[1] is None
+
+    config = home / ".config/retro/config.json"
+    config.parent.mkdir(parents=True)
+    config.write_text('{"localMode": false}')
+    assert retro.memory_files(str(repo))["write_to"] == ["~/repo/AGENTS.md"]
+    del os.environ["CODEX_HOME"]
+
+
 def test_same_name_skills(tmp):
     home = Path(tmp).resolve()
     repo, codex, claude = home / "repo", home / "codex", home / "claude"
@@ -821,6 +864,8 @@ if __name__ == "__main__":
         test_reads_codex_sessions(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_project_instruction_routing(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_global_claude_file_does_not_disable_project_fallback(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_same_name_skills(tmp)
     with tempfile.TemporaryDirectory() as tmp:

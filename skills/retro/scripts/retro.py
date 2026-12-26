@@ -4,7 +4,7 @@ and gate proposed memory edits on verified quotes. The model judges; this script
 
   retro.py prepare (--root PATH | --all-projects) [--since 7d] [--source all] [--out DIR]
   retro.py gate PROPOSALS.json [--min-sessions 2]
-  retro.py review ITEMS.json [--min-sessions 2] [--timeout S] [--no-open]
+  retro.py review ITEMS.json [--min-sessions 2] [--timeout S] [--no-open] [--plan]
   retro.py files --root PATH
 
 Stdlib only. Reads ~/.claude/projects (and $CLAUDE_CONFIG_DIR/projects) and the sessions
@@ -660,7 +660,10 @@ def agents_instructions(directory):
 
 
 def claude_uses_fallback(root):
-    return not any(claude_instructions(d) for d in (root, *root.parents))
+    home = Path.home().resolve()
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude").expanduser().resolve()
+    global_files = {home / ".claude/CLAUDE.md", config / "CLAUDE.md"}
+    return not any(path not in global_files for d in (root, *root.parents) for path in claude_instructions(d))
 
 
 def memory_files(root, user=True):
@@ -868,11 +871,16 @@ def fallback_conflict(root):
             return str(path)
     errors = []
     for directory, subdirs, files in os.walk(root, onerror=errors.append):
+        directory = Path(directory)
+        if directory != root and (".git" in files or ".git" in subdirs):
+            subdirs.clear()
+            continue
         if ".git" in subdirs:
             subdirs.remove(".git")
-        if Path(directory) == root or ("AGENTS.md" not in files and ".claude" not in subdirs):
+        if "node_modules" in subdirs and ignored(str(directory / "node_modules")):
+            subdirs.remove("node_modules")
+        if directory == root or ("AGENTS.md" not in files and ".claude" not in subdirs):
             continue
-        directory = Path(directory)
         for path in agents_instructions(directory):
             if not claude_instructions(directory):
                 return str(path)
@@ -1091,9 +1099,10 @@ def cmd_review(args):
         data = json.load(f)
     stem = os.path.splitext(os.path.abspath(args.items))[0]
     decisions = stem + ".decisions.json"
-    for stale in (decisions, stem + ".url"):  # an earlier run's answers must never be applied again
-        if os.path.exists(stale):
-            os.remove(stale)
+    if not args.plan:
+        for stale in (decisions, stem + ".url"):  # an earlier run's answers must never be applied again
+            if os.path.exists(stale):
+                os.remove(stale)
     items, held = review_items(data, args.min_sessions)
     proposals = {p.get("id"): p for p in data.get("proposals") or []}
     def edit_key(edit):
@@ -1103,6 +1112,9 @@ def cmd_review(args):
     auto = {i["id"]: i["suggest"] for i in items
             if read_config().get("autoApplyProjectEdits", True)
             and project_only(i["edits"][i["suggest"]], proposals[i["id"]])}
+    if args.plan:
+        print(json.dumps({"items": items, "held": held, "auto": list(auto)}, indent=2, ensure_ascii=False))
+        return
     asked = [i for i in items if i["id"] not in auto]
     page = {"title": data.get("title") or "retro", "items": asked, "held": held}
     choices, notes = serve_review(page, stem, args.timeout, not args.no_open) if asked else ({}, {})
@@ -1164,6 +1176,7 @@ def main():
     r.add_argument("--min-sessions", type=int, default=2)
     r.add_argument("--timeout", type=int, default=86400, help="seconds to wait for a submit")
     r.add_argument("--no-open", action="store_true", help="do not open a browser")
+    r.add_argument("--plan", action="store_true", help="print the review plan for chat without accepting or saving decisions")
     m = sub.add_parser("files", help="list target and read-only context memory files")
     m.add_argument("--root", required=True)
     args = ap.parse_args()

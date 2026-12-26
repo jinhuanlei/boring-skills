@@ -147,12 +147,14 @@ and leave it unchanged.
    they answer in chat while the page is still open, stop the command and use that answer.
 
    When the page cannot be used (no browser, a remote machine, the port refused, or the
-   wait timed out), review in chat instead: show each passing proposal's files, diff and
-   one or two quotes, and ask for the ids to accept. Every id not named is rejected. Unless
-   `autoApplyProjectEdits` is off, apply the project-only ones without asking.
-   Include the same imports and global pointer as the script. Any edit that adds
-   a global pointer needs user review.
-7. **Apply.** The output of a `review` that exited 0 (also `proposals.decisions.json`) is
+   wait timed out), rerun the same review command with `--plan`. It prints `items`,
+   `held` and `auto` without opening a page or accepting anything. Show the planned
+   files, diff and one or two quotes for each item outside `auto`, and ask for the ids
+   to accept. Every other id outside `auto` is rejected. Run `--plan` again before
+   applying. Use only changes whose resolved file, old text and new text were in the
+   original plan, and hold any auto item that now needs approval. Keep the planned
+   imports and global pointers together with their proposal.
+7. **Apply.** For page review, the output of a `review` that exited 0 (also `proposals.decisions.json`) is
    the answer: the user's Submit on the page, plus the `auto` ids. It holds `changes` for the
    accepted ids only, planned from the files as they were at Submit, and `held` with each reason,
    including accepted ones the files already covered by then. Make exactly those edits,
