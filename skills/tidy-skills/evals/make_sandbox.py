@@ -12,6 +12,7 @@ import pathlib
 import shlex
 import subprocess
 import sys
+import time
 
 SKILLS = {  # name: (description, body)
     "acme-research": (
@@ -123,6 +124,14 @@ def main():
 
     lock = {"skills": {n: {"source": "acme/skills"} for n in [*SKILLS, "acme-ghost"]}}
     (home / ".agents" / ".skill-lock.json").write_text(json.dumps(lock, indent=2))
+    days_ago = lambda n: int((time.time() - n * 86400) * 1000)
+    (home / ".claude.json").write_text(json.dumps({
+        "oauthAccount": {"emailAddress": "acme-private@example.com"},  # must never reach the output
+        "skillUsage": {
+            "acme-commit": {"usageCount": 1, "lastUsedAt": days_ago(200)},  # old, but acme-ship needs it
+            "acme-research": {"usageCount": 9, "lastUsedAt": days_ago(2)},
+        },
+    }))
     (home / ".claude" / "CLAUDE.md").write_text(
         "# Global instructions\n\n- Run `/acme-oldtool` before every release.\n"
         "- Use acme-notes for meeting notes if available.\n"

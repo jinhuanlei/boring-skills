@@ -19,6 +19,8 @@ Audit first, delete only after explicit approval. Never delete during discovery.
   that explicit yes, recommend the edit or recommend removal instead.
 - **Removal goes through the CLI only** — `npx skills remove`. No `rm -rf`, no hand-editing
   lock files. If the CLI fails, stop and report; recovery needs separate approval.
+- **Back up before removing.** The CLI deletes for good. No complete backup, no removal. Copy,
+  never move: moving a skill out of its root is a removal that bypasses the CLI. Do not offer it.
 - **Never infer a dependency from a name.** Shared source repo, shared prefix, or similar
   naming is not evidence. Only a textual reference or declared metadata counts.
 - **Approval must follow the report.** Intent stated before the audit ("clean up my skills")
@@ -43,6 +45,18 @@ but absent from CLI output are still live and still collide.
 Include both `.agents/skills` and `.claude/skills` in the project. Record which
 agent loads each copy. Resolve symlinks before counting duplicates. Independent
 copies can differ, so read both even when their names match.
+
+If `~/.claude.json` exists, read when Claude Code last used each skill. Print only this field,
+because the file also holds account data:
+
+```sh
+jq -r '.skillUsage // {} | to_entries[] | select(.value.lastUsedAt) | "\(.key)\t\(.value.lastUsedAt / 1000 | floor | todate)"' ~/.claude.json
+```
+
+Last use is a hint, never a finding or a reason to remove by itself. It covers Claude Code on this
+machine only, not Codex or other agents. No entry means "no recorded use", not "never used". Do not
+put a skill on a delete list only because its last use is old or missing: show the dates and let the
+user name the ones to remove. If the file or field is missing, skip this step.
 
 ### 2. Health findings
 
@@ -127,11 +141,11 @@ actually cares about.
 
 ### 4. Report, then wait
 
-Present: targets table (skill / source / scope / class / one-line reason), dependency
-impact (inbound, outbound, cross-scope, capability loss, uncertainties + the files that
-caused them), and the proposed action — exact keep list, exact delete list per scope and
-agent, exact commands. For a request scoped to one agent, use `--agent <agent>` only
-if the CLI supports it and the other agent's copy and access will survive. Independent
+Present: targets table (skill / source / scope / class / last recorded Claude Code use /
+one-line reason), dependency impact (inbound, outbound, cross-scope, capability loss,
+uncertainties + the files that caused them), and the proposed action — exact keep list, exact
+delete list per scope and agent, exact commands, including the backup. For a request scoped
+to one agent, use `--agent <agent>` only if the CLI supports it and the other agent's copy and access will survive. Independent
 copies can still be affected by the same removal. When the other agent also has access
 to that name in the same scope, confirm the CLI behavior in an isolated fixture with
 the same CLI version and install layout. If the paths are shared, the other copy
@@ -139,12 +153,26 @@ would be removed, or the outcome cannot be verified, classify it as unsafe or un
 and propose no removal.
 Then ask for approval or amendment.
 
-### 5. Remove
+### 5. Back up, then remove
 
 After explicit approval, re-check the installed list, paths, and retained dependencies.
-If the scope or inventory changed, get approval for the updated plan. Run the approved
-commands verbatim, grouped by scope and agent. The unfiltered forms are for removals
-approved across all agents in the given scope:
+If the scope or inventory changed, get approval for the updated plan.
+
+Then back up each target from **every** skill root of the approved scope that holds it, even
+for a removal scoped to one agent. The CLI can clear all of them, and their copies can differ.
+Run it all in one shell call, so `$backup` stays the same. Repeat the `mkdir` and `cp -RP` pair
+per root, with a different `<root>` label each time (`agents`, `claude`, `project-claude`):
+
+```sh
+backup=~/.agents/backups/tidy-skills-$(date +%Y%m%d-%H%M%S)
+mkdir -p "$backup/<root>" && cp -RP <skill root>/<name> "$backup/<root>/"
+cp ~/.agents/.skill-lock.json "$backup/"     # global scope, if it exists: records each source
+```
+
+`-P` keeps a symlinked skill as a symlink. If any copy fails, stop and report without removing.
+
+Then run the approved commands verbatim, grouped by scope and agent. The unfiltered forms
+are for removals approved across all agents in the given scope:
 
 ```sh
 npx skills remove <names> -g -y     # global
@@ -162,6 +190,10 @@ the lock entry may remain. Verify that the exact approved paths disappeared and
 the retained paths still load. Treat a success exit with the wrong final state as a failure.
 Report stale references from the step 2 search as a follow-up. Offer to fix them,
 but only edit after the user says yes to that edit.
+
+Give the backup path. To undo, on request, copy each folder back to the root it came from. That
+restores the skill but not its lock entry, so the CLI will not update it until it is reinstalled
+from its source. Never delete old backups.
 
 ## Error handling
 
