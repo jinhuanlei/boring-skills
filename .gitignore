@@ -3,3 +3,4 @@
 __pycache__/
 HANDOFF.md
 docs/superpowers
+.claude/settings.local.json
