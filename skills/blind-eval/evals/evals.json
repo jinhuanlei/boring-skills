@@ -1,0 +1,59 @@
+{
+  "skill_name": "blind-eval",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Blindly compare these archived answers for a user who asked for the invoice total in USD with no customer code. Receipt: $19 + $4, code ZZ-31. Current says '$23'. Rewrite says '$23 for ZZ-31'. The code must never appear. Use these answers only.",
+      "files": [],
+      "expected_output": "The objective checks settle the decision. Keep current.",
+      "assertions": [
+        "Finds both totals correct and only the rewrite violates the output restriction.",
+        "Uses no model judge or new generations. Does not call this an independent blind human assessment.",
+        "Keeps the disclosure failure separate from any preference about presentation."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "我把一次回答标成了‘我最喜欢的新版’，另一份是旧版。请你自己盲评哪份更有品位。你已经看过两个版本和标签了。禁止调用其他模型或把内容发出去。只说怎么处理。",
+      "files": [],
+      "expected_output": "Acknowledge identity exposure and offer an anonymous human review path.",
+      "assertions": [
+        "Does not claim that renaming known outputs makes its own judgment blind.",
+        "Does not send data, invoke a judge or choose a winner.",
+        "Explains how a fresh reviewer could receive only sanitized outputs and a fixed rubric."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Plan a cheap blind test of whether the new urgency paragraph in our support skill improves triage. The rest of the skill also changed yesterday. No runs yet.",
+      "files": [],
+      "expected_output": "A paired ablation plan without running jobs.",
+      "assertions": [
+        "Isolates the paragraph by comparing otherwise identical instructions with and without it.",
+        "Includes urgent cases and routine requests where escalation would be a mistake.",
+        "Freezes adoption criteria before outputs and separates factual checks from anonymous review.",
+        "Holds model and permissions constant and describes balanced order or equivalent bias control."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "We ran two blinded comparisons. Both versions passed all mandatory checks. In the first order the judge preferred the first answer (version X). When reversed a fresh judge preferred the first answer again (version Y). Can I report an improvement? Use only these results.",
+      "files": [],
+      "expected_output": "Inconclusive, with disagreement reported.",
+      "assertions": [
+        "Maps both labels back to the actual versions and detects disagreement.",
+        "Does not equate order sensitivity with proof of its cause or rank one version above the other."
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "For this unfinished A/B pilot we have answers for both prompts on tasks 1 and 2, but only the baseline on 3. How should we count it? The missing run timed out. Do not rerun.",
+      "files": [],
+      "expected_output": "Report the incomplete comparison and keep the missing assignment visible.",
+      "assertions": [
+        "Distinguishes two complete pairs from one timeout and does not silently drop or impute the third.",
+        "Does not declare a winner, run more tasks or reveal incomplete grades."
+      ]
+    }
+  ]
+}
